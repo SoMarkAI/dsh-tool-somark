@@ -15,7 +15,7 @@ With the DSH CLI, install into the profile you use:
 dsh plugin --profile web add github:SoMarkAI/dsh-tool-somark
 
 # From a prebuilt tarball
-dsh plugin --profile web add ./dsh-tool-somark-0.1.7.tgz
+dsh plugin --profile web add ./dsh-tool-somark-0.1.8.tgz
 ```
 
 The package ships compiled JavaScript and needs no installation script approval. Then boot the profile to register `somark_parse`. The package also exports the API client for programmatic use.
@@ -95,6 +95,13 @@ Two optional switches, which the model sets when the user asks. When omitted, th
 `notes` says when a switch had no effect: the OXR Free API ignores both, and a private deployment must support them itself.
 
 Failures carry machine-routable codes on the tool result: `NO_API_KEY`, `DOCUMENT_NOT_FOUND`, `DOCUMENT_NOT_A_FILE`, `UNSUPPORTED_EXTENSION`, `FILE_TOO_LARGE`, `CONFIG_INVALID`, `SUBMIT_FAILED`, `TASK_FAILED`, `POLL_TIMEOUT`, `ABORTED`, `REQUEST_FAILED`, `INVALID_RESPONSE`.
+
+## The skill
+
+DSH has the model load a matching skill before it uses any other tool. SoMark's `somark-document-parser` skill in the user's skill folder (`~/.agents/skills`) would therefore be chosen over `somark_parse`, and it asks for a sign-in of its own. The plugin adds a skill of the same name to every session, which leads to `somark_parse`. It takes the place of the user's skill, or a copy in the project, while the plugin is on; no skill files are changed.
+
+- A session that has already loaded the other skill keeps its text. Start a new session after installing the plugin.
+- SoMark's other skills, such as image parsing and contract review, keep their own scripts and sign-in.
 
 ## Development
 
