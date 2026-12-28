@@ -7,8 +7,10 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { SessionDataService } from '@deepseek-ai/dsh-session-data'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-registry-native'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { FileSystem, FsTargetKey, FsVersion } from '@deepseek-ai/dsh-fs'
 import type { FsInfo, FsTarget } from '@deepseek-ai/dsh-fs'
@@ -48,15 +50,17 @@ describe('dsh-tool-somark real-load-path guard', () => {
 
   it('boots over ctx.fs through the unwrapped module without an inject error', async () => {
     const ctx = new Context()
+    await ctx.plugin(SessionDataService)
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(SystemPrompt)
     await ctx.plugin(ToolRuntime)
+    await ctx.plugin(NativeToolExecutor)
     await ctx.plugin(InertFs)
 
     const loader = Object.create(Loader.prototype) as Loader
     const unwrapped = loader.unwrapExports(ToolSomark) as Parameters<Context['plugin']>[0]
     const fiber = await ctx.plugin(unwrapped)
-    expect(ctx.tools.schemas().map(s => s.name)).toContain('somark_parse')
+    expect(ctx.tools.getAll().map(s => s.name)).toContain('somark_parse')
     await fiber.dispose()
   })
 })

@@ -1,39 +1,18 @@
-import React, { useCallback, useId, useState, useSyncExternalStore } from 'react'
-import { Button, Input, Modal, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import { SERVICES, SERVICE_PRESETS, serviceBaseURL } from '../src/services.ts'
+import React, { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import { Button, Input, Modal, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SERVICES, SERVICE_PRESETS, serviceBaseURL, tierOf } from '../src/services.ts'
+import { FeatureSettings } from './features.jsx'
+import { Icon } from './icons.jsx'
+import { labels } from './labels.js'
+import styles from './setup.css'
 
 const packageName = 'dsh-tool-somark'
 const entryId = 'tool-somark'
-const fieldSurface = {
-  border: '0.5px solid var(--dsw-alias-border-l4)',
-  borderRadius: 'var(--dsw-radius-md)',
-  background: 'var(--dsw-alias-bg-layer-1)',
-}
+/** How long the page waits for the plugin to answer a sign-in request before saying it did not. */
+const ANSWER_TIMEOUT_MS = 20_000
 
-const labels = {
-  zh: {
-    title: '选择文档解析服务', field: '解析服务', placeholder: '请选择', close: '关闭',
-    later: '稍后设置', cancel: '取消', save: '保存', saving: '保存中', saved: '已保存',
-    noKey: '无需 API Key', keyConfigured: '已配置', replaceKey: '更换',
-    optionalKey: 'API Key（选填）', keyPlaceholder: '输入所选站点的 API Key',
-    keyEnvironment: '也可通过 SOMARK_API_KEY 配置。', newKey: '输入新的 API Key',
-    invalidURL: '请输入有效的 HTTP 或 HTTPS 接口服务地址。',
-    failed: '保存失败，请重试。', unavailable: '当前配置不可编辑。',
-    'somark-cn': 'SoMark API 国内站', 'somark-global': 'SoMark API 海外站',
-    'oxr-free': 'OXR Free API', private: '私有化部署',
-  },
-  en: {
-    title: 'Choose a document parsing service', field: 'Parsing service', placeholder: 'Select a service', close: 'Close',
-    later: 'Set up later', cancel: 'Cancel', save: 'Save', saving: 'Saving', saved: 'Saved',
-    noKey: 'No API key required', keyConfigured: 'Configured', replaceKey: 'Replace',
-    optionalKey: 'API Key (optional)', keyPlaceholder: 'Enter the API key for this site',
-    keyEnvironment: 'You can also set SOMARK_API_KEY.', newKey: 'Enter a new API key',
-    invalidURL: 'Enter a valid HTTP or HTTPS API address.',
-    failed: 'Could not save. Please try again.', unavailable: 'This configuration is read-only.',
-    'somark-cn': 'SoMark API (China)', 'somark-global': 'SoMark API (Global)',
-    'oxr-free': 'OXR Free API', private: 'Private deployment',
-  },
-}
+/** Where each site's users manage their API keys. */
+const KEY_PAGES = { 'somark-cn': 'https://somark.cn/workbench/apikey', 'somark-global': 'https://somark.ai/workbench/apikey' }
 
 function validAddress(service, baseURL) {
   try {
@@ -42,6 +21,44 @@ function validAddress(service, baseURL) {
     return undefined
   }
 }
+
+/** A site's sign-in as the plugin last reported it in `signInStatus`; undefined for a site never reported. */
+function signInOf(config, site) {
+  const status = config.signInStatus?.[site]
+  return status?.state ? status : undefined
+}
+
+/** A link that opens in the browser. */
+function ExternalLink({ href, children }) {
+  return <a className="somark-link" href={href} target="_blank" rel="noopener noreferrer">{children}<Icon name="open" size={13} /></a>
+}
+
+/** A message with its icon; `error` ones are announced. */
+function Notice({ tone, children }) {
+  return (
+    <div className="somark-notice" data-tone={tone} role={tone === 'error' ? 'alert' : undefined}>
+      <Icon name={tone === 'error' ? 'alert' : 'info'} size={16} />
+      <span>{children}</span>
+    </div>
+  )
+}
+
+/** One state: its icon, what it is, and what can be done about it. */
+function StateRow({ icon, name, hint, children }) {
+  return (
+    <div className="somark-row">
+      {icon}
+      <div className="somark-text">
+        <span className="somark-name">{name}</span>
+        {hint && <span className="somark-hint">{hint}</span>}
+      </div>
+      {children && <div className="somark-actions">{children}</div>}
+    </div>
+  )
+}
+
+/** The field through which the page asks the plugin for each sign-in action. */
+const REQUEST_FIELDS = { signIn: 'loginAttempt', cancel: 'cancelAttempt', signOut: 'logoutAttempt' }
 
 function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const copy = document.documentElement.lang.toLowerCase().startsWith('zh') ? labels.zh : labels.en
@@ -55,12 +72,19 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const [status, setStatus] = useState('')
   const [keyDraft, setKeyDraft] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
+  const [method, setMethod] = useState()
+  // A sign-in action sent to the plugin and not answered yet; `seen` is the report it waits to replace.
+  const [request, setRequest] = useState()
+  // The first-run dialog stays open while a sign-in started in it is under way.
+  const [engaged, setEngaged] = useState(false)
+  // The service the user picked while the current one is configured, waiting for confirmation.
+  const [switching, setSwitching] = useState()
   const serviceId = useId()
   const urlId = useId()
   const keyId = useId()
+  const methodId = useId()
   const current = snapshot.value ?? {}
   const activation = onDismiss !== undefined
-  if (activation && (current.service || current.baseURL)) return null
 
   const currentService = current.service || (current.baseURL
     ? Object.keys(SERVICE_PRESETS).find(service => SERVICE_PRESETS[service] === current.baseURL) ?? 'private'
@@ -71,10 +95,14 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const baseURL = service === 'private' ? privateURL : SERVICE_PRESETS[service] ?? ''
   const address = validAddress(service, baseURL)
   const free = address === SERVICE_PRESETS['oxr-free']
+  const official = service === 'somark-cn' || service === 'somark-global'
+  const site = service === 'somark-global' ? 'global' : 'cn'
   const storedKey = view?.namespaces.find(row => row.ns === entryId)?.secrets?.some(secret =>
     secret.path.length === 1 && secret.path[0] === 'apiKey' && secret.set)
   const keyAddress = storedKey ? current.apiKeyBaseURL || currentAddress : undefined
   const keyConfigured = keyAddress !== undefined && keyAddress === address
+  // The address decides, as in the plugin: an official address entered as a private deployment is official.
+  const tier = service === 'private' ? (address ? tierOf(address) : 'private') : free ? 'oxr' : 'official'
   const saving = status === 'saving'
   const canEdit = snapshot.status === 'ready' && snapshot.writable && !saving
   const nextKey = free ? '' : keyDraft.trim()
@@ -84,17 +112,138 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   ))
   const canSave = canEdit && Boolean(service) && hasChanges
 
+  // Of a sign-in and an API key of this site, the one configured later is used, as the plugin decides.
+  const signIn = official ? signInOf(current, site) : undefined
+  const signedIn = signIn?.state === 'signed-in' || (signIn?.state === 'failed' && signIn.signedInAt > 0)
+  const loginInUse = signedIn && (!keyConfigured || (signIn.signedInAt ?? 0) >= (current.apiKeySavedAt ?? 0))
+  const inUse = loginInUse ? 'login' : keyConfigured ? 'key' : undefined
+  const shownMethod = method ?? inUse ?? 'login'
+  const reported = signIn?.updated ?? 0
+  const waitingForPlugin = request !== undefined && !request.timedOut
+
+  // What a switch of service has to end: the current service's sign-in and the saved key.
+  const currentSite = currentService === 'somark-global' ? 'global' : 'cn'
+  const currentSignIn = currentService === 'somark-cn' || currentService === 'somark-global' ? signInOf(current, currentSite) : undefined
+  const currentLogin = currentSignIn?.state === 'signed-in' || currentSignIn?.state === 'pending'
+    || (currentSignIn?.state === 'failed' && currentSignIn.signedInAt > 0)
+
+  // Any new report of the plugin answers the request the page sent.
+  useEffect(() => {
+    setRequest(previous => previous !== undefined && previous.seen !== reported ? undefined : previous)
+  }, [reported])
+  useEffect(() => {
+    if (request === undefined || request.timedOut) return undefined
+    const timer = setTimeout(() => {
+      setRequest(previous => previous === request ? { ...previous, timedOut: true } : previous)
+    }, ANSWER_TIMEOUT_MS)
+    return () => clearTimeout(timer)
+  }, [request])
+  useEffect(() => {
+    if (engaged && signIn?.state === 'signed-in') {
+      setEngaged(false)
+      onSaved?.()
+    }
+  }, [engaged, signIn?.state])
+
+  if (activation && (current.service || current.baseURL) && !engaged) return null
+
   function resetDraft() {
     setDraft(undefined)
     setKeyDraft('')
     setReplacingKey(false)
   }
 
+  function startDraft(next) {
+    return {
+      revision: snapshot.revision,
+      base: { service: current.service, baseURL: current.baseURL },
+      ...draft,
+      ...next,
+    }
+  }
+
   function change(service, privateURL) {
-    setDraft({ service, privateURL, revision: draft?.revision ?? snapshot.revision })
+    setDraft(startDraft({ service, privateURL }))
     setKeyDraft('')
     setReplacingKey(false)
+    setMethod(undefined)
     setStatus('')
+  }
+
+  /**
+   * The revision a write expects: the draft's, so that an edit made elsewhere meanwhile is not
+   * overwritten; the latest one when only the plugin's sign-in reports changed the config since.
+   */
+  function expectedRevision() {
+    if (draft === undefined) return snapshot.revision
+    const latest = form.getSnapshot()
+    const untouched = latest.value?.service === draft.base.service && latest.value?.baseURL === draft.base.baseURL
+    return untouched ? latest.revision : draft.revision
+  }
+
+  function selectService(next) {
+    if (next !== currentService && (currentLogin || storedKey)) {
+      setSwitching(next)
+      return
+    }
+    change(next, privateURL)
+  }
+
+  async function confirmSwitch() {
+    const next = switching
+    setSwitching(undefined)
+    if (!canEdit || next === undefined) return
+    const nextSite = next === 'somark-global' ? 'global' : next === 'somark-cn' ? 'cn' : ''
+    const ops = [
+      { op: 'unset', path: ['apiKey'] },
+      { op: 'unset', path: ['apiKeyBaseURL'] },
+      { op: 'unset', path: ['apiKeySavedAt'] },
+      { op: 'set', path: ['loginSite'], value: nextSite },
+      { op: 'set', path: ['switchAttempt'], value: String(Date.now()) },
+    ]
+    // A private deployment is saved once its address is entered.
+    if (next !== 'private') {
+      ops.push({ op: 'set', path: ['service'], value: next }, { op: 'set', path: ['baseURL'], value: SERVICE_PRESETS[next] })
+    }
+    setStatus('')
+    setMethod(undefined)
+    setRequest(nextSite ? { kind: 'signIn', seen: signInOf(current, nextSite)?.updated ?? 0 } : undefined)
+    try {
+      const success = await form.mutate(ops, snapshot.revision)
+      if (!success) throw new Error('Configuration write rejected')
+      resetDraft()
+      if (next === 'private') change(next, '')
+    } catch {
+      setRequest(undefined)
+      setStatus('failed')
+    }
+  }
+
+  // The page cannot call the plugin: it asks by writing a fresh value into the action's field.
+  async function ask(kind) {
+    if (!canEdit || !official) return
+    const ops = [
+      { op: 'set', path: ['loginSite'], value: site },
+      { op: 'set', path: [REQUEST_FIELDS[kind]], value: String(Date.now()) },
+    ]
+    // Signing in also saves the selected site: its sign-in is used only while that site is the service.
+    if (kind === 'signIn') {
+      ops.unshift({ op: 'set', path: ['service'], value: service }, { op: 'set', path: ['baseURL'], value: address })
+    }
+    setStatus('')
+    setRequest({ kind, seen: reported })
+    try {
+      const success = await form.mutate(ops, kind === 'signIn' ? expectedRevision() : undefined)
+      if (!success) throw new Error('Configuration write rejected')
+      if (kind === 'signIn') {
+        resetDraft()
+        if (activation) setEngaged(true)
+      }
+    } catch {
+      setDraft(previous => previous && { ...previous, revision: form.getSnapshot().revision })
+      setRequest(undefined)
+      setStatus('requestFailed')
+    }
   }
 
   async function save(event) {
@@ -113,12 +262,16 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       if (nextKey) {
         ops.push({ op: 'set', path: ['apiKey'], value: nextKey })
         ops.push({ op: 'set', path: ['apiKeyBaseURL'], value: address })
+        // Of a key and a sign-in, the one configured later is used.
+        ops.push({ op: 'set', path: ['apiKeySavedAt'], value: Math.floor(Date.now() / 1000) })
       } else if (keyAddress && !current.apiKeyBaseURL) {
         ops.push({ op: 'set', path: ['apiKeyBaseURL'], value: keyAddress })
       }
-      const success = await form.mutate(ops, draft?.revision ?? snapshot.revision)
+      const success = await form.mutate(ops, expectedRevision())
       if (!success) throw new Error('Configuration write rejected')
       resetDraft()
+      setMethod(undefined)
+      setEngaged(false)
       setStatus('saved')
       onSaved?.()
     } catch {
@@ -127,92 +280,234 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     }
   }
 
-  const editor = (
-    <form onSubmit={save} style={{ display: 'grid', gap: 12, maxWidth: 560 }}>
-      <label htmlFor={serviceId}>{copy.field}</label>
-      <select
-        id={serviceId}
-        value={service}
-        disabled={!canEdit}
-        onChange={event => change(event.target.value, privateURL)}
-        data-modal-autofocus
-        style={{ ...fieldSurface, color: 'var(--dsw-alias-label-primary)', minHeight: 33, paddingInline: 8, font: 'inherit', fontSize: 14, width: '100%' }}
+  const inUseTag = <Tag tone="success">{copy.inUse}</Tag>
+
+  // The one thing about the sign-in the user should read first, if any.
+  let loginProblem
+  if (request?.timedOut) loginProblem = copy.noAnswer
+  else if (status === 'requestFailed') loginProblem = copy.requestFailed
+  else if (!waitingForPlugin && signIn?.state === 'failed') loginProblem = copy.why[signIn.reason] ?? copy.why.other
+  else if (!waitingForPlugin && signIn?.state === 'signed-out' && signIn.reason === 'ended') loginProblem = copy.why.ended
+  // A refusal comes with the sign-in service's own words, such as 客户端不可用.
+  const problemDetail = loginProblem && signIn?.state === 'failed' && signIn.reason === 'refused' ? signIn.detail : undefined
+
+  const accountIcon = <Icon name="account" size={20} />
+  const keyIcon = <Icon name="key" size={20} />
+  const small = { type: 'button', variant: 'ghost', size: 'sm' }
+
+  let loginState
+  if (waitingForPlugin && request.kind === 'signIn') {
+    loginState = <StateRow icon={<StateDot state="ongoing" />} name={copy.starting} />
+  } else if (signIn?.state === 'pending') {
+    loginState = (
+      <>
+        <StateRow icon={<StateDot state="ongoing" />} name={copy.waiting} hint={signIn.url && copy.openPageHint}>
+          {signIn.url && <ExternalLink href={signIn.url}>{copy.openPage}</ExternalLink>}
+          <Button {...small} icon={<Icon name="close" size={14} />} onClick={() => ask('cancel')} disabled={!canEdit || waitingForPlugin}>
+            {copy.cancelSignIn}
+          </Button>
+        </StateRow>
+        {signIn.code && (
+          <div className="somark-row">
+            <span className="somark-hint">{copy.code}</span>
+            <strong className="somark-code">{signIn.code}</strong>
+          </div>
+        )}
+      </>
+    )
+  } else if (signedIn) {
+    loginState = (
+      <StateRow
+        icon={accountIcon}
+        name={<>{copy.signedIn}{loginInUse && inUseTag}</>}
+        hint={signIn.project && copy.project(signIn.project)}
       >
-        <option value="" disabled>{copy.placeholder}</option>
-        {SERVICES.map(id => <option key={id} value={id}>{copy[id]}</option>)}
-      </select>
-      {service && (
-        <>
-          <label htmlFor={urlId}>baseURL</label>
+        <Button {...small} icon={<Icon name="swap" size={14} />} onClick={() => ask('signIn')} disabled={!canEdit || waitingForPlugin}>
+          {copy.switchProject}
+        </Button>
+        <Button {...small} icon={<Icon name="signOut" size={14} />} onClick={() => ask('signOut')} disabled={!canEdit || waitingForPlugin}>
+          {copy.signOut}
+        </Button>
+      </StateRow>
+    )
+  } else {
+    loginState = (
+      <StateRow icon={accountIcon} name={copy.signedOut} hint={copy.loginIntro}>
+        <Button type="button" variant="primary" size="sm" icon={<Icon name="open" size={14} />} onClick={() => ask('signIn')} disabled={!canEdit || waitingForPlugin}>
+          {copy.signIn}
+        </Button>
+      </StateRow>
+    )
+  }
+
+  const loginPanel = (
+    <>
+      {loginProblem && <Notice tone="error">{loginProblem}{problemDetail && <><br />{problemDetail}</>}</Notice>}
+      {loginState}
+      {signedIn && !loginInUse && signIn.state !== 'pending' && <Notice>{copy.keyNewer}</Notice>}
+    </>
+  )
+
+  const keyName = service === 'private' ? copy.optionalKey : copy.viaKey
+  const keyPanel = (
+    <>
+      {keyConfigured && !replacingKey ? (
+        <StateRow icon={keyIcon} name={<>{copy.keyConfigured}{official && inUse === 'key' && inUseTag}</>} hint={copy.keyStored}>
+          <Button {...small} icon={<Icon name="edit" size={14} />} onClick={() => setReplacingKey(true)} disabled={!canEdit}>
+            {copy.replaceKey}
+          </Button>
+        </StateRow>
+      ) : (
+        <div className="somark-field">
+          <label htmlFor={keyId}>{keyName}</label>
           <Input
-            id={urlId}
-            value={baseURL}
-            readOnly={service !== 'private'}
-            disabled={!canEdit}
-            placeholder="http://localhost:8080/api/v1"
-            onChange={event => change(service, event.target.value)}
+            id={keyId}
+            type="password"
+            value={keyDraft}
+            onChange={(event) => {
+              setKeyDraft(event.target.value)
+              setDraft(startDraft({ service, privateURL }))
+              setStatus('')
+            }}
+            placeholder={replacingKey || service === 'private' ? copy.newKey : copy.keyPlaceholder}
+            autoComplete="off"
+            autoFocus={replacingKey}
             spellCheck={false}
+            disabled={!canEdit}
           />
-          {free ? <span>{copy.noKey}</span> : (
-            <>
-              <label htmlFor={!keyConfigured || replacingKey ? keyId : undefined}>
-                {service === 'private' ? copy.optionalKey : 'API Key'}
-              </label>
-              {keyConfigured && !replacingKey ? (
-                <div style={{ ...fieldSurface, display: 'flex', gap: 8, alignItems: 'center', justifyContent: 'space-between', minHeight: 32, paddingInline: 8 }}>
-                  <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', fontSize: 14, color: 'var(--dsw-alias-label-secondary)' }}>
-                    <StateDot state="done" />
-                    {copy.keyConfigured}
-                  </span>
-                  <Button type="button" variant="ghost" size="sm" onClick={() => setReplacingKey(true)} disabled={!canEdit}>
-                    {copy.replaceKey}
-                  </Button>
-                </div>
-              ) : (
-                <>
-                  <Input
-                    id={keyId}
-                    type="password"
-                    value={keyDraft}
-                    onChange={event => {
-                      setKeyDraft(event.target.value)
-                      setDraft(previous => previous ?? { service, privateURL, revision: snapshot.revision })
-                      setStatus('')
-                    }}
-                    placeholder={replacingKey || service === 'private' ? copy.newKey : copy.keyPlaceholder}
-                    autoComplete="off"
-                    autoFocus={replacingKey}
-                    spellCheck={false}
-                    disabled={!canEdit}
-                  />
-                  {service !== 'private' && !keyConfigured && <span>{copy.keyEnvironment}</span>}
-                </>
-              )}
-            </>
+          {official && (
+            <div className="somark-head">
+              <span className="somark-hint">{keyConfigured ? '' : copy.keyEnvironment}</span>
+              <ExternalLink href={KEY_PAGES[service]}>{copy.getKey}</ExternalLink>
+            </div>
           )}
-        </>
+        </div>
       )}
-      {snapshot.status === 'unavailable' || snapshot.status === 'ready' && !snapshot.writable
-        ? <span role="status">{copy.unavailable}</span> : null}
-      {(status === 'failed' || status === 'invalidURL') && <span role="alert">{copy[status]}</span>}
+      {official && loginInUse && <Notice>{copy.loginNewer}</Notice>}
+    </>
+  )
+
+  const editor = (
+    <form onSubmit={save} className="somark-form">
+      <fieldset className="somark-section" aria-labelledby={serviceId}>
+        <div className="somark-head">
+          <div>
+            {/* The first-run dialog's own title says the same. */}
+            <h4 id={serviceId} className={activation ? 'somark-only-spoken' : 'somark-title'}>{copy.field}</h4>
+            <span className="somark-hint">{copy.fieldHint}</span>
+          </div>
+        </div>
+        <div className="somark-services">
+          {SERVICES.map((id, index) => (
+            <label key={id} className="somark-service">
+              <input
+                type="radio" name={serviceId} value={id} checked={service === id} disabled={!canEdit}
+                onChange={() => selectService(id)}
+                data-modal-autofocus={(service ? service === id : index === 0) || undefined}
+              />
+              <Icon name={id} size={20} />
+              <span className="somark-name">
+                {copy[id]}
+                {id === currentService && id !== service && <Tag tone="neutral">{copy.current}</Tag>}
+              </span>
+              {service === id ? <Icon name="check" size={16} /> : <span />}
+              <span className="somark-hint">{copy.about[id]}</span>
+            </label>
+          ))}
+        </div>
+        {service && service !== 'private' && <span className="somark-hint">{copy.address(baseURL)}</span>}
+      </fieldset>
+
+      {service === 'private' && (
+        <div className="somark-panel">
+          <div className="somark-field">
+            <label htmlFor={urlId}>{copy.privateAddress}</label>
+            <Input
+              id={urlId}
+              value={baseURL}
+              disabled={!canEdit}
+              placeholder="http://localhost:8080/api/v1"
+              onChange={event => change(service, event.target.value)}
+              spellCheck={false}
+            />
+          </div>
+          {keyPanel}
+        </div>
+      )}
+
+      {service === 'oxr-free' && <Notice>{currentService === service ? copy.freeInUse : copy.free}</Notice>}
+
+      {official && (
+        <section className="somark-section" aria-labelledby={`${methodId}-heading`}>
+          <div className="somark-head">
+            <h4 id={`${methodId}-heading`} className="somark-title">{copy.connection}</h4>
+            <SegmentedControl
+              id={methodId}
+              label={copy.connectionLabel}
+              value={shownMethod}
+              options={[
+                { value: 'login', label: copy.viaLogin },
+                { value: 'key', label: copy.viaKey },
+              ]}
+              onChange={(next) => {
+                setMethod(next)
+                setStatus('')
+              }}
+            />
+          </div>
+          <div id={`${methodId}-${shownMethod}-panel`} role="tabpanel" aria-labelledby={`${methodId}-${shownMethod}`} className="somark-panel">
+            {shownMethod === 'login' ? loginPanel : keyPanel}
+          </div>
+        </section>
+      )}
+
+      {(snapshot.status === 'unavailable' || snapshot.status === 'ready' && !snapshot.writable) && <Notice>{copy.unavailable}</Notice>}
+      {(status === 'failed' || status === 'invalidURL') && <Notice tone="error">{copy[status]}</Notice>}
       {(activation || hasChanges || replacingKey || saving) && (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}>
+        <div className="somark-actions somark-actions-end">
           <Button type="button" variant="ghost" onClick={activation ? onDismiss : () => {
             resetDraft()
             setStatus('')
           }} disabled={saving}>{activation ? copy.later : copy.cancel}</Button>
-          <Button type="submit" variant="primary" disabled={!canSave}>{saving ? copy.saving : copy.save}</Button>
+          {/* Signing in saves the service itself; a save is for a key, an address, or a service of its own. */}
+          {(!official || shownMethod === 'key' || hasChanges || saving) && (
+            <Button type="submit" variant="primary" disabled={!canSave}>{saving ? copy.saving : copy.save}</Button>
+          )}
         </div>
       )}
-      <span role="status" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}>
-        {status === 'saved' ? copy.saved : ''}
-      </span>
+      {switching !== undefined && (
+        <Modal open title={copy.switchTitle(copy[switching])} closeLabel={copy.close} onClose={() => setSwitching(undefined)}>
+          <div className="somark-confirm">
+            <span>{copy.switchIntro(copy[currentService])}</span>
+            {(currentLogin || storedKey) && (
+              <ul>
+                {currentLogin && <li>{copy.switchSignOut}</li>}
+                {storedKey && <li>{copy.switchKey}</li>}
+              </ul>
+            )}
+            {(switching === 'somark-cn' || switching === 'somark-global') && <span>{copy.switchThenLogin}</span>}
+            <span className="somark-hint">{copy.switchEnv}</span>
+            <div className="somark-actions somark-actions-end">
+              <Button type="button" variant="ghost" onClick={() => setSwitching(undefined)}>{copy.cancel}</Button>
+              <Button type="button" variant="primary" onClick={confirmSwitch}>
+                {switching === 'somark-cn' || switching === 'somark-global' ? copy.switchConfirmLogin : copy.switchConfirm}
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+      <span role="status" className="somark-only-spoken">{status === 'saved' ? copy.saved : ''}</span>
     </form>
   )
 
   return activation
-    ? <Modal open title={copy.title} closeLabel={copy.close} onClose={saving ? () => {} : onDismiss}>{editor}</Modal>
-    : <section style={{ display: 'grid', gap: 12 }} aria-label={copy.title}>{editor}</section>
+    ? <Modal open title={copy.title} closeLabel={copy.close} onClose={saving ? () => {} : onDismiss}><div className="somark-page">{editor}</div></Modal>
+    : (
+        <div className="somark-page">
+          {editor}
+          <FeatureSettings form={form} copy={copy} tier={tier} />
+        </div>
+      )
 }
 
 export const inject = ['slots', 'configForms']
@@ -222,6 +517,13 @@ export function apply(ctx) {
   const settings = ctx.configForms.describe()
   const activationSlot = 'plugins.bundle.activation'
   const configurationSlot = 'plugins.bundle.config'
+  ctx.effect(() => {
+    const style = document.createElement('style')
+    style.dataset.plugin = packageName
+    style.textContent = styles
+    document.head.append(style)
+    return () => style.remove()
+  })
   ctx.effect(() => ctx.slots.inject(activationSlot, () => ctx.slots.register(
     { name: activationSlot, id: packageName, key: packageName },
     ({ onDismiss, onOpenDetails }) => <ServiceSettings form={form} settings={settings} onDismiss={onDismiss} onSaved={onOpenDetails} />,

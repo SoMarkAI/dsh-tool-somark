@@ -1,6 +1,6 @@
 # dsh-tool-somark
 
-Parse PDFs, images, Word, and PowerPoint into Markdown or structured JSON with `somark_parse` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+Parse PDFs, images, Word, and PowerPoint into Markdown or structured JSON with `somark_parse` in [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). Supports cross-page merging, image understanding, page rotation, word tracing and more.
 
 The document read goes through `ctx.fs`, so any mounted filesystem policy applies to the read. Parsed content is returned as data and must never be executed.
 
@@ -15,19 +15,19 @@ With the DSH CLI, install into the profile you use:
 dsh plugin --profile web add github:SoMarkAI/dsh-tool-somark
 
 # From a prebuilt tarball
-dsh plugin --profile web add ./dsh-tool-somark-0.1.2.tgz
+dsh plugin --profile web add ./dsh-tool-somark-0.1.8.tgz
 ```
 
 The package ships compiled JavaScript and needs no installation script approval. Then boot the profile to register `somark_parse`. The package also exports the API client for programmatic use.
 
 ## Requirements
 
-- DeepSeek Harness `0.2.2-rc.5` or `0.2.3-alpha.2` with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
-- SoMark API requires an API key. Enter it in the plugin settings or set `SOMARK_API_KEY` in the environment. OXR Free API requires no key.
+- DeepSeek Harness `0.2.3-alpha.2` or `0.3.0-rc.4` with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
+- SoMark API requires signing in or an API key. Sign in and choose a project on the plugin page, enter an API key there, or set `SOMARK_API_KEY` in the environment. OXR Free API requires neither.
 
 ## Config
 
-Choose a service when you first enable the plugin in Desktop. Enter its API key below `baseURL` if needed. The plugin detail page shows whether a key is configured and lets you replace it. A key saved here belongs to the address selected when saving.
+Choose a service when you first enable the plugin in Desktop. For the SoMark API, sign in or enter an API key; a private deployment may need its own key. The plugin detail page shows whether a key is configured and lets you replace it. A key saved here belongs to the address selected when saving.
 
 | Service | `service` | `baseURL` |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ The public presets fill `baseURL` automatically. Existing profiles with only `ba
 | `baseURL` | resolved from `service` | API base for private or existing URL-based configurations. `/parse/async` and `/parse/async_check` append. |
 | `outputFormats` | `['markdown', 'json']` | Formats requested when a call omits `outputFormats`. |
 | `elementFormats` | `{ image: 'url', formula: 'latex', table: 'html', cs: 'image' }` | Partial per-element rendering-format overrides. |
-| `featureConfig` | cross-page off, inline image / table image / image understanding on, header-footer off | Partial feature-switch overrides. |
+| `featureConfig` | see [Features](#features) | Partial feature-switch overrides, set by the switches on the plugin page. |
 | `pollIntervalMs` | `2000` | Delay between status polls. |
 | `maxPollAttempts` | `1000` | Maximum polls (≈ 33 minutes at the default interval). |
 | `maxFileBytes` | `209715200` | Upload cap; SoMark documents a 200 MB limit. |
@@ -63,11 +63,45 @@ Example profile patch (`cordis.patch.yml` in the profile, or a `--patch` overlay
 
 Invalid element/feature/output-format values fail the plugin load with a `CONFIG_INVALID` error rather than being silently accepted.
 
+## Features
+
+The plugin detail page has a switch for each SoMark feature. A change is saved at once and applies to the next parse, without reloading the plugin.
+
+| Feature | `featureConfig` key | Default |
+| --- | --- | --- |
+| Cross-Page Text | `enable_text_cross_page` | off |
+| Cross-Page Tables | `enable_table_cross_page` | off |
+| Heading Levels (can make a parse take much longer) | `enable_title_level_recognition` | off |
+| Headers & Footers | `keep_header_footer` | off |
+| Image Description | `enable_image_understanding` | on |
+| Chart to Table | `enable_chart_to_table` | off |
+| Image OCR | `enable_image_ocr` | off |
+| Inline Images | `enable_inline_image` | on |
+| Table Images | `enable_table_image` | on |
+| Page Rotate | `enable_page_rotate` | off |
+| Word Tracing | `enable_word_tracing` | off |
+
+The OXR Free API supports Headers & Footers only, so the page disables the other switches while it is selected and keeps their saved values. A private deployment must be a version that supports the features you turn on. Chart to Table, Image OCR, Page Rotate and Word Tracing are sent to it only when on, as a server refuses a switch it does not know.
+
 ## The tool
 
 `somark_parse` takes a required `path` (absolute path to the document) and an optional `outputFormats` array. It returns the parsed Markdown (capped by `markdownCapChars`, flagged `truncated`), the page/token counts, and the structured JSON when requested and within `jsonCapChars` (otherwise flagged `jsonOmitted`).
 
+Two optional switches, which the model sets when the user asks. When omitted, the plugin page's setting applies:
+
+- `enablePageRotate` turns sideways or upside-down pages upright before parsing. Coordinates still refer to the original page.
+- `enableWordTracing` gets the coordinates of every character (`chars`). The JSON is then several times larger, so it is saved as `<document>.somark.json` beside the document, or in the temporary folder when that is not writable, and the result gives its path as `jsonFile`. An existing file is never replaced.
+
+`notes` says when a switch had no effect: the OXR Free API ignores both, and a private deployment must support them itself.
+
 Failures carry machine-routable codes on the tool result: `NO_API_KEY`, `DOCUMENT_NOT_FOUND`, `DOCUMENT_NOT_A_FILE`, `UNSUPPORTED_EXTENSION`, `FILE_TOO_LARGE`, `CONFIG_INVALID`, `SUBMIT_FAILED`, `TASK_FAILED`, `POLL_TIMEOUT`, `ABORTED`, `REQUEST_FAILED`, `INVALID_RESPONSE`.
+
+## The skill
+
+DSH has the model load a matching skill before it uses any other tool. SoMark's `somark-document-parser` skill in the user's skill folder (`~/.agents/skills`) would therefore be chosen over `somark_parse`, and it asks for a sign-in of its own. The plugin adds a skill of the same name to every session, which leads to `somark_parse`. It takes the place of the user's skill, or a copy in the project, while the plugin is on; no skill files are changed.
+
+- A session that has already loaded the other skill keeps its text. Start a new session after installing the plugin.
+- SoMark's other skills, such as image parsing and contract review, keep their own scripts and sign-in.
 
 ## Development
 
@@ -83,7 +117,7 @@ Commit the regenerated `lib/` files with source changes. A Git install uses the 
 ## Known Limitations and Deferred Work
 
 - No batch/directory parsing — one `path` per call; callers loop the tool.
-- Element and feature formats are deployment config, not per-call arguments.
+- Element formats are deployment config, and the features other than page rotation and word tracing are set on the plugin page, not per call.
 - No artifact persistence — the result returns content; consumers can persist via `tool/result`.
 - Oversized JSON is omitted (`jsonOmitted`), not spilled.
 

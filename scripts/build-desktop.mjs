@@ -9,6 +9,7 @@ await build({
   format: 'cjs',
   target: 'es2022',
   external: ['react', ...manifest.dsh.client.external],
+  loader: { '.css': 'text' },
   banner: {
     js: `window.__ModuleLoader__.load({ id: ${JSON.stringify(manifest.name)}, factory(require) {\nconst module = { exports: {} };`,
   },
