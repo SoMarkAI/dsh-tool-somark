@@ -47,19 +47,23 @@ export interface SomarkFeatureConfig {
   enable_table_image: boolean
   /** Enable image understanding features. */
   enable_image_understanding: boolean
+  /** Turn data charts into tables. */
+  enable_chart_to_table: boolean
+  /** Recognize the text inside images. */
+  enable_image_ocr: boolean
   /** Preserve header and footer content. */
   keep_header_footer: boolean
   /** Turn sideways or upside-down pages upright before parsing. */
   enable_page_rotate: boolean
+  /** Return the box of every character (`chars`) in the JSON output. */
+  enable_word_tracing: boolean
 }
 
+/** The switches added to the SoMark API later: a server that does not know one refuses the request. */
+type LaterSwitch = 'enable_chart_to_table' | 'enable_image_ocr' | 'enable_page_rotate' | 'enable_word_tracing'
+
 /** The switches one request carries, after the tier and the call have had their say. */
-export type SomarkRequestFeatureConfig = Omit<SomarkFeatureConfig, 'enable_page_rotate'> & {
-  /** Absent for a private deployment unless on: an old one may not know the switch. */
-  enable_page_rotate?: boolean
-  /** Return the box of every character (`chars`) in the JSON output. Sent only when on. */
-  enable_word_tracing?: true
-}
+export type SomarkRequestFeatureConfig = Omit<SomarkFeatureConfig, LaterSwitch> & Partial<Pick<SomarkFeatureConfig, LaterSwitch>>
 
 /**
  * Config-facing element-format overrides: each key accepts its allowed value,
@@ -91,10 +95,16 @@ export type SomarkFeatureConfigOverrides = Partial<{
   enable_table_image: boolean | null
   /** Override for `enable_image_understanding`; `null` keeps the default. */
   enable_image_understanding: boolean | null
+  /** Override for `enable_chart_to_table`; `null` keeps the default. */
+  enable_chart_to_table: boolean | null
+  /** Override for `enable_image_ocr`; `null` keeps the default. */
+  enable_image_ocr: boolean | null
   /** Override for `keep_header_footer`; `null` keeps the default. */
   keep_header_footer: boolean | null
   /** Override for `enable_page_rotate`; `null` keeps the default. A call can still choose. */
   enable_page_rotate: boolean | null
+  /** Override for `enable_word_tracing`; `null` keeps the default. A call can still choose. */
+  enable_word_tracing: boolean | null
 }>
 
 /** The `outputs` object a successful SoMark task returns. */

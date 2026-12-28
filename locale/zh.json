@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SoMark 文档解析",
-    "description": "将 PDF、图片、Word 和 PowerPoint 转为 Markdown 或结构化 JSON。",
+    "description": "将 PDF、图片、Word、PPT 解析为 Markdown 或 JSON，支持跨页拼接、图片理解、页面方向矫正、字符级回溯等。可选 SoMark API、OXR Free API 和私有化部署。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

@@ -17,6 +17,7 @@
 
 import { constants as zlibConstants, inflateSync } from 'node:zlib'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
+import { DEFAULT_FEATURE_CONFIG } from './features.ts'
 import { SERVICE_PRESETS } from './services.ts'
 import type {
   SomarkElementFormatKey,
@@ -37,6 +38,8 @@ import type {
   SomarkUsageFilters,
 } from './types.ts'
 
+export { DEFAULT_FEATURE_CONFIG }
+
 /** Public SoMark API base; the parse endpoints append their paths. */
 export const SOMARK_DEFAULT_BASE_URL = SERVICE_PRESETS['somark-cn']
 /** Multipart task-submission endpoint. */
@@ -53,17 +56,6 @@ export const DEFAULT_ELEMENT_FORMATS: SomarkElementFormats = {
   formula: 'latex',
   table: 'html',
   cs: 'image',
-}
-/** Default feature switches (the SoMark workbench defaults). */
-export const DEFAULT_FEATURE_CONFIG: SomarkFeatureConfig = {
-  enable_text_cross_page: false,
-  enable_table_cross_page: false,
-  enable_title_level_recognition: false,
-  enable_inline_image: true,
-  enable_table_image: true,
-  enable_image_understanding: true,
-  keep_header_footer: false,
-  enable_page_rotate: false,
 }
 /** Allowed rendering values per element-format key. */
 export const SUPPORTED_ELEMENT_FORMAT_VALUES: Record<SomarkElementFormatKey, readonly string[]> = {
@@ -193,10 +185,11 @@ export function normalizeElementFormats(partial?: SomarkElementFormatOverrides):
 /**
  * Merge partial feature-config overrides onto the defaults and reject unknown
  * keys or non-boolean values. Deployment config passes through here at plugin
- * load so a typo fails the load instead of a later parse. A `null` value
- * unsets a key and keeps its default.
+ * load so a typo fails the load instead of a later parse, and again on every
+ * parse, as the plugin page changes the switches without a reload. A `null`
+ * value unsets a key and keeps its default.
  * @param partial - the configured overrides, if any.
- * @returns the complete feature config sent with every request.
+ * @returns the complete feature config.
  */
 export function normalizeFeatureConfig(partial?: SomarkFeatureConfigOverrides): SomarkFeatureConfig {
   const normalized: SomarkFeatureConfig = { ...DEFAULT_FEATURE_CONFIG }
@@ -216,12 +209,13 @@ export function normalizeFeatureConfig(partial?: SomarkFeatureConfigOverrides): 
 }
 
 /**
- * The switches to send with one request. Page rotation is sent even when off,
- * as the server may rotate by default. A private deployment may be too old to
- * know either switch, so it only gets one that is on.
- * @param config - the deployment's switches.
+ * The switches to send with one request. A server refuses a switch it does not
+ * know, and a private deployment may be an old version, so the later switches
+ * are sent only when on. Page rotation is the exception: other tiers get it
+ * even when off, as the server may rotate by default.
+ * @param config - the switches set on the plugin page or in the profile.
  * @param tier - where the request goes.
- * @param call - what the call asked for; `pageRotate` omitted keeps the deployment's choice.
+ * @param call - what the call asked for; an omitted switch keeps the configured choice.
  * @returns the `feature_config` of the request.
  */
 export function requestFeatureConfig(
@@ -229,12 +223,14 @@ export function requestFeatureConfig(
   tier: SomarkTier,
   call: { pageRotate?: boolean; wordTracing?: boolean } = {},
 ): SomarkRequestFeatureConfig {
-  const { enable_page_rotate: rotateByDefault, ...rest } = config
-  const rotate = call.pageRotate ?? rotateByDefault
+  const { enable_chart_to_table, enable_image_ocr, enable_page_rotate, enable_word_tracing, ...rest } = config
+  const rotate = call.pageRotate ?? enable_page_rotate
   return {
     ...rest,
+    ...enable_chart_to_table ? { enable_chart_to_table } : {},
+    ...enable_image_ocr ? { enable_image_ocr } : {},
     ...rotate || tier !== 'private' ? { enable_page_rotate: rotate } : {},
-    ...call.wordTracing ? { enable_word_tracing: true } : {},
+    ...call.wordTracing ?? enable_word_tracing ? { enable_word_tracing: true } : {},
   }
 }
 

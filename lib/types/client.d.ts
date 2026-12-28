@@ -15,7 +15,9 @@
  * @module @deepseek-ai/dsh-tool-somark/client
  */
 import { HarnessError } from '@deepseek-ai/dsh-llm';
+import { DEFAULT_FEATURE_CONFIG } from './features.ts';
 import type { SomarkElementFormatKey, SomarkElementFormatOverrides, SomarkElementFormats, SomarkErrorCode, SomarkFeatureConfig, SomarkFeatureConfigOverrides, SomarkOutputCaps, SomarkOutputFormat, SomarkParseOutput, SomarkRequestFeatureConfig, SomarkTaskOutputs, SomarkTier, SomarkToolResult, SomarkUsage, SomarkUsageFilters } from './types.ts';
+export { DEFAULT_FEATURE_CONFIG };
 /** Public SoMark API base; the parse endpoints append their paths. */
 export declare const SOMARK_DEFAULT_BASE_URL: "https://somark.cn/api/v1";
 /** Multipart task-submission endpoint. */
@@ -28,8 +30,6 @@ export declare const SOMARK_USAGE_PATH = "/usage";
 export declare const DEFAULT_OUTPUT_FORMATS: readonly SomarkOutputFormat[];
 /** Default per-element rendering formats (the SoMark workbench defaults). */
 export declare const DEFAULT_ELEMENT_FORMATS: SomarkElementFormats;
-/** Default feature switches (the SoMark workbench defaults). */
-export declare const DEFAULT_FEATURE_CONFIG: SomarkFeatureConfig;
 /** Allowed rendering values per element-format key. */
 export declare const SUPPORTED_ELEMENT_FORMAT_VALUES: Record<SomarkElementFormatKey, readonly string[]>;
 /** Default delay between status polls (2 seconds). */
@@ -90,19 +90,21 @@ export declare function normalizeElementFormats(partial?: SomarkElementFormatOve
 /**
  * Merge partial feature-config overrides onto the defaults and reject unknown
  * keys or non-boolean values. Deployment config passes through here at plugin
- * load so a typo fails the load instead of a later parse. A `null` value
- * unsets a key and keeps its default.
+ * load so a typo fails the load instead of a later parse, and again on every
+ * parse, as the plugin page changes the switches without a reload. A `null`
+ * value unsets a key and keeps its default.
  * @param partial - the configured overrides, if any.
- * @returns the complete feature config sent with every request.
+ * @returns the complete feature config.
  */
 export declare function normalizeFeatureConfig(partial?: SomarkFeatureConfigOverrides): SomarkFeatureConfig;
 /**
- * The switches to send with one request. Page rotation is sent even when off,
- * as the server may rotate by default. A private deployment may be too old to
- * know either switch, so it only gets one that is on.
- * @param config - the deployment's switches.
+ * The switches to send with one request. A server refuses a switch it does not
+ * know, and a private deployment may be an old version, so the later switches
+ * are sent only when on. Page rotation is the exception: other tiers get it
+ * even when off, as the server may rotate by default.
+ * @param config - the switches set on the plugin page or in the profile.
  * @param tier - where the request goes.
- * @param call - what the call asked for; `pageRotate` omitted keeps the deployment's choice.
+ * @param call - what the call asked for; an omitted switch keeps the configured choice.
  * @returns the `feature_config` of the request.
  */
 export declare function requestFeatureConfig(config: SomarkFeatureConfig, tier: SomarkTier, call?: {

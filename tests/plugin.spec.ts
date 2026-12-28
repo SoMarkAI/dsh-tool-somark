@@ -17,7 +17,6 @@ import type { FsInfo, FsTarget, FsWriteIntent, FsWriteOutcome } from '@deepseek-
 import * as ToolSomark from '../src/index.ts'
 import {
   DEFAULT_ELEMENT_FORMATS,
-  DEFAULT_FEATURE_CONFIG,
   presentSomarkCall,
   presentSomarkResult,
 } from '../src/index.ts'
@@ -298,9 +297,16 @@ describe('somark_parse execution', () => {
     expect(form.get('api_key')).toBe('k')
     expect((form.get('file') as File).name).toBe('doc.pdf')
     expect(form.get('element_formats')).toBe(JSON.stringify(DEFAULT_ELEMENT_FORMATS))
-    // A private deployment only gets the rotation switch when it is on.
-    const { enable_page_rotate: _off, ...sent } = DEFAULT_FEATURE_CONFIG
-    expect(JSON.parse(String(form.get('feature_config')))).toEqual(sent)
+    // A private deployment only gets the later switches when they are on.
+    expect(JSON.parse(String(form.get('feature_config')))).toEqual({
+      enable_text_cross_page: false,
+      enable_table_cross_page: false,
+      enable_title_level_recognition: false,
+      enable_inline_image: true,
+      enable_table_image: true,
+      enable_image_understanding: true,
+      keep_header_footer: false,
+    })
     await fiber.dispose()
   })
 
@@ -473,6 +479,31 @@ describe('somark_parse execution', () => {
   })
 })
 
+describe('feature switches of the plugin page', () => {
+  it('apply to the next parse without a reload, and send the later ones only when on', async () => {
+    const sent: Record<string, unknown>[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+      if (input.endsWith('/parse/async')) {
+        sent.push(JSON.parse(String((init.body as FormData).get('feature_config'))))
+        return jsonResponse({ data: { task_id: 't-1' } })
+      }
+      return jsonResponse({ data: { status: 'SUCCESS', result: { outputs: { markdown: 'md', json: { pages: [] } } } } })
+    }))
+    const { fiber, fs, call, ctx } = await mount({ service: 'somark-cn', apiKey: 'k', apiKeyBaseURL: 'https://somark.cn/api/v1', pollIntervalMs: 1 })
+    fs.files.set('/tmp/doc.pdf', PDF)
+    await call('somark_parse', { path: '/tmp/doc.pdf' })
+    pageWrites(ctx, fiber, { featureConfig: { enable_chart_to_table: true, enable_image_ocr: true, enable_inline_image: false } })
+    await call('somark_parse', { path: '/tmp/doc.pdf' })
+    pageWrites(ctx, fiber, { featureConfig: undefined })
+    await call('somark_parse', { path: '/tmp/doc.pdf' })
+    expect(sent[0]).not.toHaveProperty('enable_chart_to_table')
+    expect(sent[0]).not.toHaveProperty('enable_image_ocr')
+    expect(sent[1]).toEqual({ ...sent[0], enable_chart_to_table: true, enable_image_ocr: true, enable_inline_image: false })
+    expect(sent[2]).toEqual(sent[0])
+    await fiber.dispose()
+  })
+})
+
 describe('page rotation and word tracing', () => {
   const TRACED = { pages: [{ page_num: 1, blocks: [{ content: 'hi', chars: [[0, 1, 1, 2, 3, 4]] }, { content: '' }] }] }
 
@@ -498,6 +529,8 @@ describe('page rotation and word tracing', () => {
     ['private, both omitted', PRIVATE, {}, {}],
     ['private, rotation on', PRIVATE, { enablePageRotate: true }, { enable_page_rotate: true }],
     ['rotation on by config', { ...OFFICIAL, featureConfig: { enable_page_rotate: true } }, {}, { enable_page_rotate: true }],
+    ['word tracing on by config', { ...OFFICIAL, featureConfig: { enable_word_tracing: true } }, {}, { enable_page_rotate: false, enable_word_tracing: true }],
+    ['word tracing on by config, off by the call', { ...OFFICIAL, featureConfig: { enable_word_tracing: true } }, { enableWordTracing: false }, { enable_page_rotate: false }],
     ['rotation on by config, off by the call', { ...OFFICIAL, featureConfig: { enable_page_rotate: true } }, { enablePageRotate: false }, { enable_page_rotate: false }],
   ])('sends the switches: %s', async (_label, config, args, expected) => {
     const sent = answer({ pages: [] })
@@ -557,6 +590,17 @@ describe('page rotation and word tracing', () => {
     const { fiber, fs, call } = await mount({ service: 'oxr-free', pollIntervalMs: 1 })
     fs.files.set('/tmp/doc.pdf', PDF)
     expect(textOf(await call('somark_parse', { path: '/tmp/doc.pdf', enablePageRotate: true }))).toContain('ignores page rotation')
+    await fiber.dispose()
+  })
+
+  it('does not trace or complain on the OXR Free API when only the plugin page has the switches on', async () => {
+    const sent = answer({ pages: [] })
+    const { fiber, fs, call } = await mount({ service: 'oxr-free', pollIntervalMs: 1, featureConfig: { enable_page_rotate: true, enable_word_tracing: true } })
+    fs.files.set('/tmp/doc.pdf', PDF)
+    const out = await call('somark_parse', { path: '/tmp/doc.pdf', outputFormats: ['markdown'] })
+    expect(textOf(out)).not.toContain('ignores')
+    expect(sent.form().getAll('output_formats')).toEqual(['markdown'])
+    expect(JSON.parse(String(sent.form().get('feature_config')))).not.toHaveProperty('enable_word_tracing')
     await fiber.dispose()
   })
 })

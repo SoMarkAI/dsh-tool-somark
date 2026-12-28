@@ -34,7 +34,7 @@ export interface Config {
     outputFormats?: SomarkOutputFormat[];
     /** Partial per-element rendering-format overrides onto the defaults. */
     elementFormats?: SomarkElementFormatOverrides;
-    /** Partial feature-switch overrides onto the defaults. */
+    /** Partial feature-switch overrides onto the defaults. Set by the plugin page's feature switches. */
     featureConfig?: SomarkFeatureConfigOverrides;
     /** Delay between status polls, in milliseconds. */
     pollIntervalMs?: number;
@@ -102,25 +102,31 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         table: z<"markdown" | "html" | "image", "markdown" | "html" | "image", "plain">;
         cs: z<"image", "image", "plain">;
     }>>, "plain">;
-    featureConfig: z<Schemastery.ObjectS<NoInfer<{
+    featureConfig: z<NoInfer<Schemastery.ObjectS<NoInfer<{
         enable_text_cross_page: z<boolean, boolean, "plain">;
         enable_table_cross_page: z<boolean, boolean, "plain">;
         enable_title_level_recognition: z<boolean, boolean, "plain">;
         enable_inline_image: z<boolean, boolean, "plain">;
         enable_table_image: z<boolean, boolean, "plain">;
         enable_image_understanding: z<boolean, boolean, "plain">;
+        enable_chart_to_table: z<boolean, boolean, "plain">;
+        enable_image_ocr: z<boolean, boolean, "plain">;
         keep_header_footer: z<boolean, boolean, "plain">;
         enable_page_rotate: z<boolean, boolean, "plain">;
-    }>>, Schemastery.ObjectT<NoInfer<{
+        enable_word_tracing: z<boolean, boolean, "plain">;
+    }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
         enable_text_cross_page: z<boolean, boolean, "plain">;
         enable_table_cross_page: z<boolean, boolean, "plain">;
         enable_title_level_recognition: z<boolean, boolean, "plain">;
         enable_inline_image: z<boolean, boolean, "plain">;
         enable_table_image: z<boolean, boolean, "plain">;
         enable_image_understanding: z<boolean, boolean, "plain">;
+        enable_chart_to_table: z<boolean, boolean, "plain">;
+        enable_image_ocr: z<boolean, boolean, "plain">;
         keep_header_footer: z<boolean, boolean, "plain">;
         enable_page_rotate: z<boolean, boolean, "plain">;
-    }>>, "plain">;
+        enable_word_tracing: z<boolean, boolean, "plain">;
+    }>>>, "volatile">;
     pollIntervalMs: z<number, number, "defined">;
     maxPollAttempts: z<number, number, "defined">;
     maxFileBytes: z<number, number, "defined">;
@@ -236,25 +242,31 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
         table: z<"markdown" | "html" | "image", "markdown" | "html" | "image", "plain">;
         cs: z<"image", "image", "plain">;
     }>>, "plain">;
-    featureConfig: z<Schemastery.ObjectS<NoInfer<{
+    featureConfig: z<NoInfer<Schemastery.ObjectS<NoInfer<{
         enable_text_cross_page: z<boolean, boolean, "plain">;
         enable_table_cross_page: z<boolean, boolean, "plain">;
         enable_title_level_recognition: z<boolean, boolean, "plain">;
         enable_inline_image: z<boolean, boolean, "plain">;
         enable_table_image: z<boolean, boolean, "plain">;
         enable_image_understanding: z<boolean, boolean, "plain">;
+        enable_chart_to_table: z<boolean, boolean, "plain">;
+        enable_image_ocr: z<boolean, boolean, "plain">;
         keep_header_footer: z<boolean, boolean, "plain">;
         enable_page_rotate: z<boolean, boolean, "plain">;
-    }>>, Schemastery.ObjectT<NoInfer<{
+        enable_word_tracing: z<boolean, boolean, "plain">;
+    }>>>, NoInfer<Schemastery.ObjectT<NoInfer<{
         enable_text_cross_page: z<boolean, boolean, "plain">;
         enable_table_cross_page: z<boolean, boolean, "plain">;
         enable_title_level_recognition: z<boolean, boolean, "plain">;
         enable_inline_image: z<boolean, boolean, "plain">;
         enable_table_image: z<boolean, boolean, "plain">;
         enable_image_understanding: z<boolean, boolean, "plain">;
+        enable_chart_to_table: z<boolean, boolean, "plain">;
+        enable_image_ocr: z<boolean, boolean, "plain">;
         keep_header_footer: z<boolean, boolean, "plain">;
         enable_page_rotate: z<boolean, boolean, "plain">;
-    }>>, "plain">;
+        enable_word_tracing: z<boolean, boolean, "plain">;
+    }>>>, "volatile">;
     pollIntervalMs: z<number, number, "defined">;
     maxPollAttempts: z<number, number, "defined">;
     maxFileBytes: z<number, number, "defined">;
@@ -355,7 +367,8 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
     }>>>, "volatile">;
 }>>, "plain">;
 /** Configuration received by Cordis after schema resolution. */
-type RuntimeConfig = Omit<Config, 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus'> & {
+type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus'> & {
+    featureConfig: Volatile<SomarkFeatureConfigOverrides | undefined>;
     service: Volatile<SomarkService | ''>;
     baseURL: Volatile<string | undefined>;
     apiKey: Volatile<string | undefined>;

@@ -1,0 +1,67 @@
+/* The plugin page follows DSH's own settings: gray panels, hairline rows, theme variables only. */
+.somark-form { display: grid; gap: 20px; min-width: 0; }
+.somark-page { display: grid; gap: 28px; container: somark / inline-size; color: var(--dsw-alias-label-primary); }
+.somark-section { display: grid; gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.somark-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; min-height: 28px; }
+.somark-head > div { display: grid; gap: 2px; min-width: 0; }
+.somark-title { margin: 0; font-size: 14px; line-height: 20px; font-weight: 500; }
+.somark-hint { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow-wrap: anywhere; }
+.somark-error { font-size: 12px; line-height: 18px; color: var(--dsw-alias-state-error-primary); }
+.somark-icon { flex: none; display: block; }
+.somark-panel { min-width: 0; border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-module-platform); }
+
+/* Service cards */
+.somark-services { display: grid; gap: 8px; }
+@container somark (min-width: 480px) { .somark-services { grid-template-columns: 1fr 1fr; } }
+@container somark (min-width: 860px) { .somark-services { grid-template-columns: repeat(4, 1fr); } }
+.somark-service {
+  position: relative; display: grid; grid-template-columns: auto 1fr 16px; gap: 2px 10px; align-items: center; align-content: start;
+  padding: 12px; border-radius: var(--dsw-radius-md); cursor: pointer;
+  background: var(--dsw-alias-bg-module-platform); box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2); transition: box-shadow 120ms ease;
+}
+.somark-service input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: inherit; }
+.somark-service > .somark-icon { color: var(--dsw-alias-label-secondary); }
+.somark-service .somark-hint { grid-column: 2 / -1; }
+.somark-service:has(input:disabled) { cursor: default; opacity: 0.6; }
+.somark-service:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--dsw-alias-state-business-primary); }
+.somark-service:has(input:checked) > .somark-icon { color: var(--dsw-alias-state-business-primary); }
+.somark-service:has(input:focus-visible) { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+@media (hover: hover) { .somark-service:not(:has(input:checked), :has(input:disabled)):hover { box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l4); } }
+
+/* One state or setting: icon, text, and what can be done about it */
+.somark-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; }
+.somark-row > .somark-icon { color: var(--dsw-alias-label-secondary); }
+.somark-text { flex: 1 1 200px; display: grid; gap: 2px; min-width: 0; }
+.somark-name { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 13px; line-height: 20px; font-weight: 500; }
+.somark-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.somark-actions-end { justify-content: flex-end; }
+.somark-code { font-size: 18px; line-height: 24px; font-weight: 600; letter-spacing: 2px; user-select: all; }
+.somark-link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-state-business-primary); text-decoration: none; }
+.somark-link:hover { text-decoration: underline; }
+.somark-field { display: grid; gap: 6px; padding: 14px 16px; }
+.somark-field > label { font-size: 13px; line-height: 20px; font-weight: 500; }
+.somark-panel > * + * { border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.somark-notice { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.somark-notice > .somark-icon { margin-top: 1px; }
+.somark-panel > .somark-notice { padding: 10px 16px; }
+.somark-notice[data-tone='error'] { color: var(--dsw-alias-state-error-primary); }
+
+/* Feature switches */
+.somark-groups { display: grid; gap: 16px; align-items: start; }
+@container somark (min-width: 680px) {
+  .somark-groups { grid-template-columns: 1fr 1fr; }
+  .somark-group[data-group='images'] { grid-area: 1 / 2 / span 2; }
+}
+.somark-group { display: grid; gap: 6px; min-width: 0; }
+.somark-group > h5 { margin: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-secondary); }
+.somark-feature { display: flex; align-items: center; gap: 12px; padding: 10px 16px; cursor: pointer; }
+.somark-feature > .somark-icon { color: var(--dsw-alias-label-tertiary); transition: color 120ms ease; }
+.somark-feature[data-on] > .somark-icon { color: var(--dsw-alias-state-business-primary); }
+.somark-feature .somark-text { flex: 1; }
+.somark-feature[data-off-limits] { cursor: default; }
+.somark-feature[data-off-limits] > :not(button) { opacity: 0.5; }
+
+.somark-only-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.somark-confirm { display: grid; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.somark-confirm ul { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; }
+.somark-confirm .somark-actions { margin-top: 8px; }

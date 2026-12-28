@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "SoMark Document Parser",
-    "description": "Parse PDFs, images, Word, and PowerPoint into Markdown or structured JSON.",
+    "description": "Parse PDF, images, Word and PPT into Markdown or JSON, with cross-page merging, image understanding, page rotation and word tracing. Works with the SoMark API, the OXR Free API or a private deployment.",
     "detail": "docs/DETAIL.md"
   }
 }
