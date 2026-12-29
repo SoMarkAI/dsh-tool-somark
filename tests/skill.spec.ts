@@ -43,10 +43,11 @@ async function startAgent(id: string): Promise<{ agent: Agent; end: () => Promis
   const agent = { id, session: { id } } as unknown as Agent
   const scope = createScope(ctx, agent, { parent: preset.key })
   Object.assign(agent, { ctx: scope.ctx })
-  const leave = ctx.agents.register(agent)
-  await leave
+  // Not `register`: DSH 0.4.0 no longer has it.
+  const leave = ctx.agents.enter(agent)
+  await ctx.agents.announce(agent, 'startup')
   // DSH's order: the agent's own registrations go first, then the agent leaves the registry.
-  return { agent, end: async () => { await scope.dispose(); await leave() } }
+  return { agent, end: async () => { await scope.dispose(); leave() } }
 }
 
 /** The skills of one name that this agent's model is offered. */
@@ -135,7 +136,8 @@ describe('the SoMark skill of the plugin', () => {
     await mountSkills()
     await mountPlugin()
     const broken = { id: 'broken', session: { id: 'broken' }, ctx: { inject() { throw new Error('no scope') } } } as unknown as Agent
-    await expect(ctx.agents.register(broken)).resolves.toBeDefined()
+    ctx.agents.enter(broken)
+    await expect(ctx.agents.announce(broken, 'startup')).resolves.toBeUndefined()
     expect(ctx.agents.get('broken' as never)).toBe(broken)
   })
 
