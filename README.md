@@ -15,14 +15,14 @@ With the DSH CLI, install into the profile you use:
 dsh plugin --profile web add github:SoMarkAI/dsh-tool-somark
 
 # From a prebuilt tarball
-dsh plugin --profile web add ./dsh-tool-somark-0.1.8.tgz
+dsh plugin --profile web add ./dsh-tool-somark-0.1.9.tgz
 ```
 
 The package ships compiled JavaScript and needs no installation script approval. Then boot the profile to register `somark_parse`. The package also exports the API client for programmatic use.
 
 ## Requirements
 
-- DeepSeek Harness `0.2.3-alpha.2` or `0.3.0-rc.4` with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
+- DeepSeek Harness from `0.2.2-rc.5` up to, but not including, `0.5.0` (tested with `0.2.2-rc.5`, `0.2.3-alpha.2`, `0.3.0-rc.4` and `0.4.0-rc.1`), with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
 - SoMark API requires signing in or an API key. Sign in and choose a project on the plugin page, enter an API key there, or set `SOMARK_API_KEY` in the environment. OXR Free API requires neither.
 
 ## Config
