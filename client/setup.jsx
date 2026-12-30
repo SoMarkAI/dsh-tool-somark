@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Input, Modal, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
 import { SERVICES, SERVICE_PRESETS, serviceBaseURL, tierOf } from '../src/services.ts'
 import { FeatureSettings } from './features.jsx'
@@ -79,6 +79,11 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const [engaged, setEngaged] = useState(false)
   // The service the user picked while the current one is configured, waiting for confirmation.
   const [switching, setSwitching] = useState()
+  // The public service being put in use: DSH takes a moment to store it, and the page shows it meanwhile.
+  const [applying, setApplying] = useState()
+  const applyCount = useRef(0)
+  // The private address last in use, offered again when the user comes back from another service.
+  const lastPrivateURL = useRef('')
   const serviceId = useId()
   const urlId = useId()
   const keyId = useId()
@@ -90,8 +95,9 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     ? Object.keys(SERVICE_PRESETS).find(service => SERVICE_PRESETS[service] === current.baseURL) ?? 'private'
     : '')
   const currentAddress = validAddress(currentService, current.baseURL)
-  const service = draft?.service ?? currentService
-  const privateURL = draft?.privateURL ?? (currentService === 'private' ? current.baseURL : '') ?? ''
+  const inEffect = applying ?? currentService
+  const service = draft?.service ?? inEffect
+  const privateURL = draft?.privateURL ?? (currentService === 'private' ? current.baseURL : lastPrivateURL.current) ?? ''
   const baseURL = service === 'private' ? privateURL : SERVICE_PRESETS[service] ?? ''
   const address = validAddress(service, baseURL)
   const free = address === SERVICE_PRESETS['oxr-free']
@@ -104,13 +110,8 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   // The address decides, as in the plugin: an official address entered as a private deployment is official.
   const tier = service === 'private' ? (address ? tierOf(address) : 'private') : free ? 'oxr' : 'official'
   const saving = status === 'saving'
-  const canEdit = snapshot.status === 'ready' && snapshot.writable && !saving
-  const nextKey = free ? '' : keyDraft.trim()
-  const hasChanges = nextKey !== '' || (draft !== undefined && (
-    service !== currentService
-    || (service === 'private' && (address ?? privateURL.trim()) !== (currentAddress ?? current.baseURL?.trim() ?? ''))
-  ))
-  const canSave = canEdit && Boolean(service) && hasChanges
+  const editable = snapshot.status === 'ready' && snapshot.writable && !saving
+  const canEdit = editable && applying === undefined
 
   // Of a sign-in and an API key of this site, the one configured later is used, as the plugin decides.
   const signIn = official ? signInOf(current, site) : undefined
@@ -120,6 +121,18 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const shownMethod = method ?? inUse ?? 'login'
   const reported = signIn?.updated ?? 0
   const waitingForPlugin = request !== undefined && !request.timedOut
+
+  // A save is for a key or an address the user typed. Signing in saves its site by itself, and so does
+  // choosing a public service on the plugin page; the first-run dialog has a button to start the free one.
+  const keyShown = service === 'private' || (official && shownMethod === 'key')
+  const nextKey = keyShown && !free ? keyDraft.trim() : ''
+  const typedURL = privateURL.trim()
+  const savedURL = inEffect === 'private' ? currentAddress ?? current.baseURL?.trim() ?? '' : ''
+  const urlChanged = service === 'private' && (address ?? typedURL) !== savedURL
+  const entered = nextKey !== '' || (urlChanged && typedURL !== '')
+  const startsFree = activation && service === 'oxr-free'
+  const canSave = canEdit && (entered || startsFree) && (service !== 'private' || typedURL !== '')
+  const canCancel = entered || urlChanged || (keyShown && replacingKey)
 
   // What a switch of service has to end: the current service's sign-in and the saved key.
   const currentSite = currentService === 'somark-global' ? 'global' : 'cn'
@@ -144,6 +157,9 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       onSaved?.()
     }
   }, [engaged, signIn?.state])
+  useEffect(() => {
+    if (currentService === 'private' && current.baseURL) lastPrivateURL.current = current.baseURL
+  }, [currentService, current.baseURL])
 
   if (activation && (current.service || current.baseURL) && !engaged) return null
 
@@ -187,6 +203,40 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       return
     }
     change(next, privateURL)
+    // The first-run dialog closes once a service is saved, so there a choice waits for its button.
+    if (activation || next === 'private') return
+    setDraft(undefined)
+    if (next !== inEffect) void applyService(next)
+  }
+
+  /**
+   * Put a public service in use as soon as it is chosen: its address is fixed, so there is nothing to
+   * fill in. The user can choose again before DSH has stored it; the last choice counts.
+   */
+  async function applyService(next) {
+    applyCount.current += 1
+    const count = applyCount.current
+    setApplying(next)
+    const ops = [
+      { op: 'set', path: ['service'], value: next },
+      { op: 'set', path: ['baseURL'], value: SERVICE_PRESETS[next] },
+    ]
+    let accepted = false
+    try {
+      // DSH refuses a write that crosses one of the plugin's own sign-in reports, and then reads the
+      // config again: the choice still stands, so it is sent once more.
+      for (let tries = 0; tries < 3 && !accepted && count === applyCount.current; tries += 1) {
+        accepted = await form.mutate(ops)
+      }
+    } catch {
+      // The connection to DSH failed: shown as a failed save below.
+    }
+    if (count !== applyCount.current) return
+    setApplying(undefined)
+    setStatus(accepted ? 'saved' : 'failed')
+    // What the user has typed since then builds on the config as it is now.
+    const { revision, value } = form.getSnapshot()
+    setDraft(previous => previous && { ...previous, revision, base: { service: value?.service, baseURL: value?.baseURL } })
   }
 
   async function confirmSwitch() {
@@ -212,7 +262,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       const success = await form.mutate(ops, snapshot.revision)
       if (!success) throw new Error('Configuration write rejected')
       resetDraft()
-      if (next === 'private') change(next, '')
+      if (next === 'private') change(next, privateURL)
     } catch {
       setRequest(undefined)
       setStatus('failed')
@@ -373,7 +423,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
             autoComplete="off"
             autoFocus={replacingKey}
             spellCheck={false}
-            disabled={!canEdit}
+            disabled={!editable}
           />
           {official && (
             <div className="somark-head">
@@ -401,14 +451,14 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
           {SERVICES.map((id, index) => (
             <label key={id} className="somark-service">
               <input
-                type="radio" name={serviceId} value={id} checked={service === id} disabled={!canEdit}
+                type="radio" name={serviceId} value={id} checked={service === id} disabled={!editable}
                 onChange={() => selectService(id)}
                 data-modal-autofocus={(service ? service === id : index === 0) || undefined}
               />
               <Icon name={id} size={20} />
               <span className="somark-name">
                 {copy[id]}
-                {id === currentService && id !== service && <Tag tone="neutral">{copy.current}</Tag>}
+                {id === inEffect && id !== service && <Tag tone="neutral">{copy.current}</Tag>}
               </span>
               {service === id ? <Icon name="check" size={16} /> : <span />}
               <span className="somark-hint">{copy.about[id]}</span>
@@ -425,7 +475,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
             <Input
               id={urlId}
               value={baseURL}
-              disabled={!canEdit}
+              disabled={!editable}
               placeholder="http://localhost:8080/api/v1"
               onChange={event => change(service, event.target.value)}
               spellCheck={false}
@@ -435,7 +485,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
         </div>
       )}
 
-      {service === 'oxr-free' && <Notice>{currentService === service ? copy.freeInUse : copy.free}</Notice>}
+      {service === 'oxr-free' && <Notice>{copy.free}</Notice>}
 
       {official && (
         <section className="somark-section" aria-labelledby={`${methodId}-heading`}>
@@ -463,15 +513,16 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
 
       {(snapshot.status === 'unavailable' || snapshot.status === 'ready' && !snapshot.writable) && <Notice>{copy.unavailable}</Notice>}
       {(status === 'failed' || status === 'invalidURL') && <Notice tone="error">{copy[status]}</Notice>}
-      {(activation || hasChanges || replacingKey || saving) && (
+      {(activation || canCancel || saving) && (
         <div className="somark-actions somark-actions-end">
           <Button type="button" variant="ghost" onClick={activation ? onDismiss : () => {
             resetDraft()
             setStatus('')
           }} disabled={saving}>{activation ? copy.later : copy.cancel}</Button>
-          {/* Signing in saves the service itself; a save is for a key, an address, or a service of its own. */}
-          {(!official || shownMethod === 'key' || hasChanges || saving) && (
-            <Button type="submit" variant="primary" disabled={!canSave}>{saving ? copy.saving : copy.save}</Button>
+          {(entered || startsFree || saving) && (
+            <Button type="submit" variant="primary" disabled={!canSave}>
+              {saving ? copy.saving : startsFree ? copy.start : copy.save}
+            </Button>
           )}
         </div>
       )}
