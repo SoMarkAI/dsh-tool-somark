@@ -15,19 +15,19 @@ With the DSH CLI, install into the profile you use:
 dsh plugin --profile web add github:SoMarkAI/dsh-tool-somark
 
 # From a prebuilt tarball
-dsh plugin --profile web add ./dsh-tool-somark-0.1.9.tgz
+dsh plugin --profile web add ./dsh-tool-somark-0.1.14.tgz
 ```
 
 The package ships compiled JavaScript and needs no installation script approval. Then boot the profile to register `somark_parse`. The package also exports the API client for programmatic use.
 
 ## Requirements
 
-- DeepSeek Harness from `0.2.2-rc.5` up to, but not including, `0.5.0` (tested with `0.2.2-rc.5`, `0.2.3-alpha.2`, `0.3.0-rc.4` and `0.4.0-rc.1`), with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
+- DeepSeek Harness from `0.2.2-rc.5` up to, but not including, `0.5.0` (tested with `0.2.2-rc.5`, `0.2.3-alpha.2`, `0.3.0-rc.4`, `0.4.0-rc.1` and `0.4.0-rc.2`), with the base bundle (`@deepseek-ai/dsh-base`), which provides `ctx.tools` and `ctx.fs`.
 - SoMark API requires signing in or an API key. Sign in and choose a project on the plugin page, enter an API key there, or set `SOMARK_API_KEY` in the environment. OXR Free API requires neither.
 
 ## Config
 
-Choose a service when you first enable the plugin in Desktop. For the SoMark API, sign in or enter an API key; a private deployment may need its own key. The plugin detail page shows whether a key is configured and lets you replace it. A key saved here belongs to the address selected when saving.
+Choose a service when you first enable the plugin in Desktop. For the SoMark API, sign in or enter an API key; a private deployment may need its own key. The plugin detail page shows whether a key is configured and lets you replace it. There, the outline shows the service you are looking at, and **Current** the one in use. Another service is put in use once you are signed in to it or have saved a key for it, a private deployment once you save its address, and the OXR Free API at once; until then, documents go to the service used before. When you are signed in or have a saved key, the page asks before switching: it then signs you out and removes the saved key. A key saved here belongs to the address selected when saving, and replaces the one saved before.
 
 | Service | `service` | `baseURL` |
 | --- | --- | --- |

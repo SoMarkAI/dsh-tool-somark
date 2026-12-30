@@ -22,6 +22,13 @@ export declare function serviceBaseURL(service?: SomarkService, baseURL?: string
  */
 export declare function tierOf(baseURL: string): SomarkTier;
 /**
+ * The workbench of an official site, where its users manage projects and API keys. The paths of the two
+ * sites differ. The global site's needs its capital S: it asks a signed-out user to sign in only then.
+ * @param baseURL - an address of the official tier.
+ * @returns the workbench's address, or undefined when the given one is not a URL.
+ */
+export declare function workbenchURL(baseURL: string): string | undefined;
+/**
  * Why an official address cannot be used, or undefined when it can: the official API takes https on the
  * default port only, so a key never travels in clear text.
  * @param baseURL - an address of the official tier.

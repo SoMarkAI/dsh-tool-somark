@@ -1004,6 +1004,8 @@ describe('project sign-in in the plugin', () => {
 class MemorySettings extends Service {
   static inject = []
   writes: { ns: string; path: readonly string[]; value: unknown }[] = []
+  /** The same writes, one entry per call: the page sees the writes of a call together. */
+  calls: Record<string, unknown>[] = []
 
   constructor(ctx: Context) {
     super(ctx, 'settings')
@@ -1011,6 +1013,7 @@ class MemorySettings extends Service {
 
   async mutate(ns: string, ops: readonly { op: string; path: readonly string[]; value?: unknown }[]): Promise<void> {
     for (const op of ops) this.writes.push({ ns, path: op.path, value: op.value })
+    this.calls.push(Object.fromEntries(ops.map(op => [op.path.join('.'), op.value])))
   }
 
   /** The sign-in statuses the page was shown for a site, oldest first. */
@@ -1146,12 +1149,12 @@ describe('sign-in status on the plugin page', () => {
     await fiber.dispose()
   })
 
-  it('withdraws a waiting sign-in when the page cancels it, and shows the site as before', async () => {
+  it('shows the site as before when DSH withdraws a waiting sign-in', async () => {
     vi.stubGlobal('fetch', signInService(() => authResponse({ code: 0, data: { status: 'pending' } })))
     const { ctx, fiber, settings, authorization } = await mountWithPage()
     pageWrites(ctx, fiber, { loginSite: 'cn', loginAttempt: '1' })
     await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('pending'))
-    pageWrites(ctx, fiber, { cancelAttempt: '2' })
+    authorization.cancel(sessionKey('cn'))
     await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('signed-out'))
     expect(authorization.running.size).toBe(0)
     vi.mocked(openBrowser).mockClear()
@@ -1160,7 +1163,7 @@ describe('sign-in status on the plugin page', () => {
 
   it('replaces a waiting sign-in when the page asks again', async () => {
     vi.stubGlobal('fetch', signInService(() => authResponse({ code: 0, data: { status: 'pending' } })))
-    const { ctx, fiber, settings } = await mountWithPage()
+    const { ctx, fiber, settings, authorization } = await mountWithPage()
     pageWrites(ctx, fiber, { loginSite: 'cn', loginAttempt: '1' })
     await vi.waitFor(() => expect(settings.statuses('cn')).toHaveLength(1))
     pageWrites(ctx, fiber, { loginAttempt: '2' })
@@ -1169,8 +1172,91 @@ describe('sign-in status on the plugin page', () => {
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(settings.statuses('cn').map(status => status.state)).toEqual(['pending', 'pending'])
     vi.mocked(openBrowser).mockClear()
-    pageWrites(ctx, fiber, { cancelAttempt: '3' })
+    authorization.cancel(sessionKey('cn'))
     await fiber.dispose()
+  })
+
+  it('puts a site in use when the sign-in the page asked for completes, not before', async () => {
+    let answer = () => authResponse({ code: 0, data: { status: 'pending' } })
+    vi.stubGlobal('fetch', signInService(() => answer()))
+    const { ctx, fiber, settings } = await mountWithPage({ service: 'oxr-free', baseURL: 'https://free-oxr.somark.cn/api/v1' })
+    pageWrites(ctx, fiber, { loginSite: 'global', loginAttempt: '1' })
+    await vi.waitFor(() => expect(settings.statuses('global').at(-1)?.state).toBe('pending'))
+    expect(settings.writes.some(write => write.path[0] === 'service')).toBe(false)
+    answer = approved
+    await vi.waitFor(() => expect(settings.statuses('global').at(-1)?.state).toBe('signed-in'), { timeout: 3000 })
+    // In one write, so that the page never shows the sign-in without the switch.
+    expect(settings.calls.at(-1)).toEqual({
+      'signInStatus.global': expect.objectContaining({ state: 'signed-in' }),
+      service: 'somark-global',
+      baseURL: 'https://somark.ai/api/v1',
+    })
+    vi.mocked(openBrowser).mockClear()
+    await fiber.dispose()
+  })
+
+  it('keeps the address of a private deployment when a sign-in puts a site in use', async () => {
+    vi.stubGlobal('fetch', signInService(approved))
+    const { ctx, fiber, settings } = await mountWithPage({ service: 'private', baseURL: 'http://localhost:8080/api/v1' })
+    pageWrites(ctx, fiber, { loginSite: 'cn', loginAttempt: '1' })
+    await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('signed-in'))
+    expect(settings.calls.at(-1)).toEqual({ 'signInStatus.cn': expect.anything(), service: 'somark-cn' })
+    vi.mocked(openBrowser).mockClear()
+    await fiber.dispose()
+  })
+
+  it('leaves the service as it is after a sign-in from DSH’s sign-in list', async () => {
+    vi.stubGlobal('fetch', signInService(approved))
+    const { fiber, settings, authorization } = await mountWithPage({ service: 'oxr-free' })
+    await authorization.begin({ key: sessionKey('cn'), interaction: { notify: () => {}, prompt: async () => '' } })
+    await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('signed-in'))
+    expect(settings.writes.some(write => write.path[0] === 'service')).toBe(false)
+    await fiber.dispose()
+  })
+
+  it('withdraws a waiting sign-in when the page asks for the other site', async () => {
+    vi.stubGlobal('fetch', signInService(() => authResponse({ code: 0, data: { status: 'pending' } })))
+    const { ctx, fiber, settings, authorization } = await mountWithPage({ service: 'oxr-free' })
+    pageWrites(ctx, fiber, { loginSite: 'cn', loginAttempt: '1' })
+    await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('pending'))
+    pageWrites(ctx, fiber, { loginSite: 'global', loginAttempt: '2' })
+    await vi.waitFor(() => expect(settings.statuses('global').at(-1)?.state).toBe('pending'))
+    await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('signed-out'))
+    expect([...authorization.running.keys()]).toEqual([String(sessionKey('global'))])
+    authorization.cancel(sessionKey('global'))
+    vi.mocked(openBrowser).mockClear()
+    await fiber.dispose()
+  })
+
+  it('shows the saved sign-in as still there while the project is being switched', async () => {
+    vi.stubGlobal('fetch', signInService(() => authResponse({ code: 0, data: { status: 'pending' } })))
+    const { ctx, fiber, settings, authorization } = await mountWithPage(undefined, grants => {
+      grants.records.set(String(sessionKey('cn')), sessionGrant())
+    })
+    pageWrites(ctx, fiber, { loginSite: 'cn', loginAttempt: '1' })
+    await vi.waitFor(() => expect(settings.statuses('cn').at(-1)?.state).toBe('pending'))
+    expect(settings.statuses('cn').at(-1)).toMatchObject({ project: '合同解析', signedInAt: expect.any(Number) })
+    authorization.cancel(sessionKey('cn'))
+    vi.mocked(openBrowser).mockClear()
+    await fiber.dispose()
+  })
+
+  it('tells the page that SOMARK_API_KEY is set, without the key', async () => {
+    vi.stubEnv('SOMARK_API_KEY', 'sk-from-environment')
+    const { fiber, settings } = await mountWithPage()
+    await vi.waitFor(() => expect(settings.writes).toContainEqual({ ns: 'tool-somark', path: ['environmentKey'], value: true }))
+    expect(JSON.stringify(settings.writes)).not.toContain('sk-from-environment')
+    await fiber.dispose()
+
+    const again = await mountWithPage({ service: 'somark-cn', environmentKey: true })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(again.settings.writes.some(write => write.path[0] === 'environmentKey')).toBe(false)
+    await again.fiber.dispose()
+
+    vi.stubEnv('SOMARK_API_KEY', '')
+    const removed = await mountWithPage({ service: 'somark-cn', environmentKey: true })
+    await vi.waitFor(() => expect(removed.settings.writes).toContainEqual({ ns: 'tool-somark', path: ['environmentKey'], value: false }))
+    await removed.fiber.dispose()
   })
 
   it('signs out when the page asks', async () => {
@@ -1259,6 +1345,47 @@ describe('sign-in status under DSH’s reload transaction', () => {
 })
 
 describe('switching the parsing service', () => {
+  it('sends the sign-in and the key of a service to it only', async () => {
+    vi.stubEnv('SOMARK_API_KEY', '')
+    const sent: { url: string; bearer: string | undefined; key: unknown }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url, bearer: bearerOf(init), key: keyOf(init) })
+      return url.endsWith('/parse/async')
+        ? jsonResponse({ data: { task_id: 't-1' } })
+        : jsonResponse({ data: { status: 'SUCCESS', result: { outputs: { markdown: 'md' } } } })
+    }))
+    const { ctx, fiber, fs, call, grants } = await mount({
+      service: 'somark-global', baseURL: 'https://somark.ai/api/v1',
+      apiKey: 'private-key', apiKeyBaseURL: 'http://localhost:8080/api/v1', pollIntervalMs: 1,
+    }, async (inner) => {
+      await inner.plugin(MemorySettings)
+      await inner.plugin(MemoryAuthorization)
+    })
+    grants.records.set(String(sessionKey('cn')), sessionGrant())
+    fs.files.set('/tmp/doc.pdf', PDF)
+    const parse = async () => { sent.length = 0; return call('somark_parse', { path: '/tmp/doc.pdf' }) }
+
+    // Neither the sign-in of the China site nor the private deployment's key is for the global site.
+    const refused = await parse()
+    expect(refused.isError && refused.error?.info?.code).toBe('NO_API_KEY')
+    expect(sent).toEqual([])
+
+    pageWrites(ctx, fiber, { service: 'private', baseURL: 'http://localhost:8080/api/v1' })
+    expect((await parse()).isError).toBe(false)
+    expect(sent[0]).toEqual({ url: 'http://localhost:8080/api/v1/parse/async', bearer: undefined, key: 'private-key' })
+
+    // The page leaves the private address in the config: the China site is called all the same.
+    pageWrites(ctx, fiber, { service: 'somark-cn' })
+    expect((await parse()).isError).toBe(false)
+    expect(sent[0]).toEqual({ url: 'https://somark.cn/api/v1/parse/async', bearer: 'Bearer access-1', key: null })
+
+    pageWrites(ctx, fiber, { service: 'private' })
+    expect((await parse()).isError).toBe(false)
+    expect(sent[0]).toEqual({ url: 'http://localhost:8080/api/v1/parse/async', bearer: undefined, key: 'private-key' })
+    expect(grants.records.has(String(sessionKey('cn')))).toBe(true)
+    await fiber.dispose()
+  })
+
   it('signs out of every site before signing in to the chosen one', async () => {
     const calls: string[] = []
     const service = signInService(() => authResponse({ code: 0, data: { status: 'pending' } }))
@@ -1279,7 +1406,7 @@ describe('switching the parsing service', () => {
     expect(grants.records.has(String(sessionKey('cn')))).toBe(false)
     expect(settings.statuses('cn').at(-1)?.state).toBe('signed-out')
     expect(calls.findIndex(url => url.endsWith('/revoke'))).toBeLessThan(calls.findIndex(url => url.endsWith('/requests')))
-    pageWrites(ctx, fiber, { cancelAttempt: '2' })
+    ;(ctx.get('authorization') as MemoryAuthorization).cancel(sessionKey('global'))
     await fiber.dispose()
   })
 

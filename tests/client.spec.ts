@@ -569,9 +569,10 @@ describe('parseUsage', () => {
       remaining_free_pages_this_month: 0,
       daily_free_limit: null,
       monthly_free_limit: null,
-      dashboard_url: 'https://somark.ai/workbench',
+      dashboard_url: 'https://somark.ai/Studio',
       usage: null,
     })
+    expect(parseUsage({}, 'https://somark.cn/api/v1', true).dashboard_url).toBe('https://somark.cn/workbench')
   })
 
   it('names no dashboard for a private deployment unless the answer does', () => {
