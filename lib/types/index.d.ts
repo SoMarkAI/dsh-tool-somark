@@ -63,6 +63,8 @@ export interface Config {
     switchAttempt?: string;
     /** What the plugin page shows for each site's sign-in. Written by the plugin, never by hand. */
     signInStatus?: Partial<Record<ProjectSite, SignInStatus>>;
+    /** Whether `$SOMARK_API_KEY` is set, for the plugin page: it needs no sign-in then. Written by the plugin, without the key. */
+    environmentKey?: boolean;
 }
 /**
  * A site's sign-in as the plugin page shows it. The page cannot call the plugin or read DSH's
@@ -77,7 +79,10 @@ export interface SignInStatus {
     url?: string;
     code?: string;
     expiresAt?: number;
-    /** `signed-in`: the project, and the sign-in's epoch seconds, compared with `apiKeySavedAt`. */
+    /**
+     * The project, and the sign-in's epoch seconds, compared with `apiKeySavedAt`. Also with `pending` and
+     * `failed` when an earlier sign-in is still saved, and so still used.
+     */
     project?: string;
     signedInAt?: number;
     /** `failed`, or `signed-out` because the server ended the sign-in. */
@@ -225,6 +230,7 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
             detail: z<string, string, "plain">;
         }>>, "plain">;
     }>>>, "volatile">;
+    environmentKey: z<boolean, boolean, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
     apiKey: z<string, string, "volatile">;
     apiKeyBaseURL: z<string, string, "volatile">;
@@ -365,9 +371,10 @@ export declare const Config: z<Schemastery.ObjectS<NoInfer<{
             detail: z<string, string, "plain">;
         }>>, "plain">;
     }>>>, "volatile">;
+    environmentKey: z<boolean, boolean, "volatile-defined">;
 }>>, "plain">;
 /** Configuration received by Cordis after schema resolution. */
-type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus'> & {
+type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus' | 'environmentKey'> & {
     featureConfig: Volatile<SomarkFeatureConfigOverrides | undefined>;
     service: Volatile<SomarkService | ''>;
     baseURL: Volatile<string | undefined>;
@@ -380,6 +387,7 @@ type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'api
     cancelAttempt: Volatile<string>;
     switchAttempt: Volatile<string>;
     signInStatus: Volatile<Partial<Record<ProjectSite, SignInStatus>> | undefined>;
+    environmentKey: Volatile<boolean>;
 };
 /**
  * Pure pending-state presenter: a read-kind card anchored at the document.

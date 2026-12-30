@@ -11,7 +11,6 @@ const PATHS = {
   open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
   swap: 'M4 8h15l-4-4M20 16H5l4 4',
   signOut: 'M10 4H4v16h6M15 8l4 4-4 4M19 12H9',
-  check: 'm5 12.5 4.5 4.5L19 7.5',
   close: 'm6 6 12 12M18 6 6 18',
   edit: 'M4 20h4L19 9l-4-4L4 16v4ZM12.5 7.5l4 4',
   reset: 'M4 4v5h5M4.5 9A8 8 0 1 1 4 13',

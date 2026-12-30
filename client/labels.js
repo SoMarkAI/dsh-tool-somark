@@ -1,7 +1,7 @@
 export const labels = {
   zh: {
     title: '选择文档解析服务', field: '解析服务', fieldHint: '文档将发送至所选服务进行解析。', close: '关闭',
-    cancel: '取消', save: '保存', start: '开始使用', saving: '保存中', saved: '已保存', current: '当前', notInUse: '未启用',
+    cancel: '取消', save: '保存', start: '开始使用', saving: '保存中', saved: '已保存', current: '当前',
     address: url => `接口地址：${url}`, privateAddress: '接口地址（baseURL）',
     free: '无需登录或 API Key，可直接使用。支持 PDF 和图片，单个文件不超过 10 MB、20 页。',
     connection: '连接方式', connectionLabel: '选择连接 SoMark 的方式',
@@ -15,7 +15,7 @@ export const labels = {
     loginNewer: '账号登录的配置时间较晚，当前使用账号登录。保存新的 API Key 后将使用 API Key。',
     keyConfigured: 'API Key 已配置', keyStored: '保存在本机，仅用于所选服务。', replaceKey: '更换',
     keyPlaceholder: '输入所选站点的 API Key', newKey: '输入新的 API Key', getKey: '获取 API Key',
-    keyEnvironment: '也可通过环境变量 SOMARK_API_KEY 配置。', optionalKey: 'API Key（选填）',
+    keyEnvironment: '也可通过环境变量 SOMARK_API_KEY 配置。', keyFromEnvironment: '正在使用环境变量 SOMARK_API_KEY。', optionalKey: 'API Key（选填）',
     switchTitle: name => `切换到 ${name}？`,
     switchIntro: name => `当前服务为 ${name}。切换前将执行以下操作：`,
     switchSignOut: '退出当前账号登录，并撤销服务端授权',
@@ -64,7 +64,7 @@ export const labels = {
   },
   en: {
     title: 'Choose a document parsing service', field: 'Parsing service', fieldHint: 'Documents are sent to the selected service for parsing.', close: 'Close',
-    cancel: 'Cancel', save: 'Save', start: 'Start using it', saving: 'Saving', saved: 'Saved', current: 'Current', notInUse: 'Not in use yet',
+    cancel: 'Cancel', save: 'Save', start: 'Start using it', saving: 'Saving', saved: 'Saved', current: 'Current',
     address: url => `API address: ${url}`, privateAddress: 'API address (baseURL)',
     free: 'Ready to use, with no sign-in or API key. PDF and images only, up to 10 MB and 20 pages per file.',
     connection: 'Connection', connectionLabel: 'How to connect to SoMark',
@@ -78,7 +78,7 @@ export const labels = {
     loginNewer: 'The account was signed in later, so it is in use. Save a new API key to use the key instead.',
     keyConfigured: 'API key configured', keyStored: 'Saved on this machine and used for the selected service only.', replaceKey: 'Replace',
     keyPlaceholder: 'Enter the API key for this site', newKey: 'Enter a new API key', getKey: 'Get an API key',
-    keyEnvironment: 'You can also set SOMARK_API_KEY.', optionalKey: 'API key (optional)',
+    keyEnvironment: 'You can also set SOMARK_API_KEY.', keyFromEnvironment: 'Using the SOMARK_API_KEY environment variable.', optionalKey: 'API key (optional)',
     switchTitle: name => `Switch to ${name}?`,
     switchIntro: name => `You are using ${name}. Before switching:`,
     switchSignOut: 'You are signed out (the authorization is revoked on the server too)',

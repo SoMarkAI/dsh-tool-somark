@@ -70,6 +70,7 @@ import {
 import {
   OXR_BASE_URL,
   SERVICES,
+  SERVICE_PRESETS,
   officialAddressProblem,
   serviceBaseURL,
   testDeploymentBaseURL,
@@ -209,6 +210,8 @@ export interface Config {
   switchAttempt?: string
   /** What the plugin page shows for each site's sign-in. Written by the plugin, never by hand. */
   signInStatus?: Partial<Record<ProjectSite, SignInStatus>>
+  /** Whether `$SOMARK_API_KEY` is set, for the plugin page: it needs no sign-in then. Written by the plugin, without the key. */
+  environmentKey?: boolean
 }
 
 /**
@@ -224,7 +227,10 @@ export interface SignInStatus {
   url?: string
   code?: string
   expiresAt?: number
-  /** `signed-in`: the project, and the sign-in's epoch seconds, compared with `apiKeySavedAt`. */
+  /**
+   * The project, and the sign-in's epoch seconds, compared with `apiKeySavedAt`. Also with `pending` and
+   * `failed` when an earlier sign-in is still saved, and so still used.
+   */
   project?: string
   signedInAt?: number
   /** `failed`, or `signed-out` because the server ended the sign-in. */
@@ -282,10 +288,11 @@ export const Config = z.object({
   cancelAttempt: z.string().default('').volatile(),
   switchAttempt: z.string().default('').volatile(),
   signInStatus: z.object({ cn: SignInStatusSchema, global: SignInStatusSchema }).volatile(),
+  environmentKey: z.boolean().default(false).volatile(),
 })
 
 /** Configuration received by Cordis after schema resolution. */
-type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus'> & {
+type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'apiKey' | 'apiKeyBaseURL' | 'apiKeySavedAt' | 'loginSite' | 'loginAttempt' | 'logoutAttempt' | 'cancelAttempt' | 'switchAttempt' | 'signInStatus' | 'environmentKey'> & {
   featureConfig: Volatile<SomarkFeatureConfigOverrides | undefined>
   service: Volatile<SomarkService | ''>
   baseURL: Volatile<string | undefined>
@@ -298,6 +305,7 @@ type RuntimeConfig = Omit<Config, 'featureConfig' | 'service' | 'baseURL' | 'api
   cancelAttempt: Volatile<string>
   switchAttempt: Volatile<string>
   signInStatus: Volatile<Partial<Record<ProjectSite, SignInStatus>> | undefined>
+  environmentKey: Volatile<boolean>
 }
 
 type ResolvedConfig = Required<RuntimeConfig>
@@ -599,8 +607,10 @@ async function runSignIn(ctx: Context, site: ProjectSite, session: SignInSession
     const store = grantStore(ctx)
     if (store === undefined) throw new ProjectLoginError('DSH has no credential store, so this sign-in cannot be saved.')
     const pending = await startSignIn(ctx, store, site, session.signal)
+    const saved = await readProjectSession(store, site)
     void monitor?.report(site, {
       state: 'pending',
+      ...saved ? signedInFields(saved) : {},
       url: pending.verificationUri,
       code: pending.verificationCode,
       expiresAt: pending.expiresAt,
@@ -612,7 +622,7 @@ async function runSignIn(ctx: Context, site: ProjectSite, session: SignInSession
     })
     const approved = await waitForProjectApproval(pending, { signal: session.signal })
     await saveProjectSession(store, approved, { commit: record => session.commit(record) })
-    void monitor?.report(site, { state: 'signed-in', ...signedInFields(approved) }, { attempt })
+    void monitor?.report(site, { state: 'signed-in', ...signedInFields(approved) }, { attempt, completed: true })
   } catch (error) {
     if (monitor !== undefined && attempt !== undefined) await monitor.failed(site, error, attempt, session.signal.aborted)
     throw error
@@ -641,9 +651,11 @@ function sameStatus(left: SignInStatus | undefined, right: SignInStatus | undefi
   return STATUS_FIELDS.every(field => (a[field] ?? undefined) === (b[field] ?? undefined))
 }
 
+type SettingsOp = { op: 'set'; path: readonly string[]; value: unknown }
+
 /** The slice of DSH's `ctx.settings` this plugin uses: writing its own page-facing config. */
 interface SettingsSeam {
-  mutate(ns: string, ops: readonly { op: 'set'; path: readonly string[]; value: unknown }[]): Promise<void>
+  mutate(ns: string, ops: readonly SettingsOp[]): Promise<void>
 }
 
 function settingsSeam(ctx: Context): SettingsSeam | undefined {
@@ -680,6 +692,8 @@ class SignInMonitor {
   private readonly reported = new WeakSet<object>()
   private writes: Promise<void> = Promise.resolve()
   private closed = false
+  /** The site whose sign-in the page asked for: once it completes, that site becomes the service in use. */
+  chosen: ProjectSite | undefined
 
   constructor(private readonly ctx: Context, private readonly config: ResolvedConfig) {}
 
@@ -698,19 +712,43 @@ class SignInMonitor {
    * Show a status on the page.
    * @param options.attempt - the attempt reporting; nothing is written once a newer attempt started.
    * @param options.onlyIfChanged - skip the write when the page would show the same thing.
+   * @param options.completed - a sign-in just completed; when the page asked for it, the same write puts its site in use.
    * @returns once the write is done; a failed write is logged, never thrown.
    */
-  report(site: ProjectSite, status: Omit<SignInStatus, 'updated'>, options: { attempt?: number | undefined; onlyIfChanged?: boolean } = {}): Promise<void> {
+  report(site: ProjectSite, status: Omit<SignInStatus, 'updated'>, options: { attempt?: number | undefined; onlyIfChanged?: boolean; completed?: boolean } = {}): Promise<void> {
     if (this.closed || (options.attempt !== undefined && options.attempt !== this.attempts[site])) return this.writes
     const next = Object.fromEntries(Object.entries({ ...status, updated: Date.now() })
       .filter(([, value]) => value !== undefined && value !== '')) as unknown as SignInStatus
     if (options.onlyIfChanged && sameStatus(this.shown(site), next)) return this.writes
     this.written[site] = next
+    const ops: SettingsOp[] = [{ op: 'set', path: ['signInStatus', site], value: next }]
+    if (options.completed && this.chosen === site) ops.push(...this.serviceOps(site))
+    return this.write(ops)
+  }
+
+  /** The writes that put a site in use. The address of a private deployment stays, for going back to it. */
+  private serviceOps(site: ProjectSite): SettingsOp[] {
+    const service = site === 'global' ? 'somark-global' : 'somark-cn'
+    const address = this.config.baseURL.get()
+    const presets: readonly string[] = Object.values(SERVICE_PRESETS)
+    return [
+      { op: 'set', path: ['service'], value: service },
+      ...!address || presets.includes(address) ? [{ op: 'set' as const, path: ['baseURL'], value: SERVICE_PRESETS[service] }] : [],
+    ]
+  }
+
+  /** Tell the page whether `$SOMARK_API_KEY` is set; written only when that changed. */
+  reportEnvironmentKey(set: boolean): Promise<void> {
+    if (set === (this.config.environmentKey.get() ?? false)) return this.writes
+    return this.write([{ op: 'set', path: ['environmentKey'], value: set }])
+  }
+
+  private write(ops: readonly SettingsOp[]): Promise<void> {
     const settings = settingsSeam(this.ctx)
-    if (settings === undefined) return this.writes
+    if (settings === undefined || this.closed) return this.writes
     const ns = entryIdOf(this.ctx)
     this.writes = this.writes
-      .then(() => this.closed ? undefined : outsideReload(this.ctx, () => settings.mutate(ns, [{ op: 'set', path: ['signInStatus', site], value: next }])))
+      .then(() => this.closed ? undefined : outsideReload(this.ctx, () => settings.mutate(ns, ops)))
       .catch((error: unknown) => {
         this.ctx.logger('tool-somark').warn('Could not show the sign-in status on the plugin page: %s', error instanceof Error ? error.message : String(error))
       })
@@ -827,10 +865,29 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
     else controllers.get(site)?.abort()
     await started.get(site)?.catch(() => undefined)
   }
+  // The page's latest sign-in request, until it settles.
+  let waiting: { site: ProjectSite } | undefined
   const signIn = async (site: ProjectSite): Promise<void> => {
-    // A new request from the page replaces an attempt still waiting for the browser, whoever started it.
+    // A new request from the page replaces an attempt still waiting for the browser, whoever started it,
+    // and the page's own one for the other site: the site signed in to becomes the service in use.
+    const before = waiting
+    const request = { site }
+    waiting = request
     monitor.next(site)
+    if (before !== undefined && before.site !== site) await withdraw(before.site)
     await withdraw(site)
+    if (waiting !== request) return
+    monitor.chosen = site
+    try {
+      await attemptSignIn(site)
+    } finally {
+      if (waiting === request) {
+        waiting = undefined
+        monitor.chosen = undefined
+      }
+    }
+  }
+  const attemptSignIn = async (site: ProjectSite): Promise<void> => {
     let attempt: Promise<unknown>
     if (authorization !== undefined) {
       attempt = begin(site).catch(async (error: unknown) => {
@@ -913,6 +970,7 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
   ctx.inject(['credentials', 'settings'], () => {
     void ctx.fiber.await()
       .then(async () => {
+        await monitor.reportEnvironmentKey(Boolean(launchEnvironmentOf(ctx).get('SOMARK_API_KEY')?.value?.trim()))
         for (const site of PROJECT_SITES) await monitor.sync(site)
       })
       .catch(warn)
