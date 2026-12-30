@@ -18,7 +18,7 @@
 import { constants as zlibConstants, inflateSync } from 'node:zlib'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_FEATURE_CONFIG } from './features.ts'
-import { SERVICE_PRESETS } from './services.ts'
+import { SERVICE_PRESETS, workbenchURL } from './services.ts'
 import type {
   SomarkElementFormatKey,
   SomarkElementFormatOverrides,
@@ -623,10 +623,7 @@ function usageBlock(raw: unknown): SomarkUsageBlock | null {
 export function parseUsage(payload: Record<string, unknown>, baseURL: string, official: boolean): SomarkUsage {
   const data = recordOf(payload.data) ?? {}
   let dashboard = typeof data.dashboard_url === 'string' ? data.dashboard_url.trim() : ''
-  if (!dashboard && official) {
-    const host = URL.parse(baseURL)?.host
-    if (host) dashboard = `https://${host}/workbench`
-  }
+  if (!dashboard && official) dashboard = workbenchURL(baseURL) ?? ''
   return {
     remaining_paid_pages: count(data.remaining_paid_pages),
     remaining_free_pages_today: count(data.remaining_free_pages_today),

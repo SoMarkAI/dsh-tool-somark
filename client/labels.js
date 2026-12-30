@@ -1,7 +1,7 @@
 export const labels = {
   zh: {
     title: '选择文档解析服务', field: '解析服务', fieldHint: '文档将发送至所选服务进行解析。', close: '关闭',
-    cancel: '取消', save: '保存', start: '开始使用', saving: '保存中', saved: '已保存', current: '当前',
+    cancel: '取消', save: '保存', start: '开始使用', saving: '保存中', saved: '已保存', current: '当前', notInUse: '未启用',
     address: url => `接口地址：${url}`, privateAddress: '接口地址（baseURL）',
     free: '无需登录或 API Key，可直接使用。支持 PDF 和图片，单个文件不超过 10 MB、20 页。',
     connection: '连接方式', connectionLabel: '选择连接 SoMark 的方式',
@@ -64,7 +64,7 @@ export const labels = {
   },
   en: {
     title: 'Choose a document parsing service', field: 'Parsing service', fieldHint: 'Documents are sent to the selected service for parsing.', close: 'Close',
-    cancel: 'Cancel', save: 'Save', start: 'Start using it', saving: 'Saving', saved: 'Saved', current: 'Current',
+    cancel: 'Cancel', save: 'Save', start: 'Start using it', saving: 'Saving', saved: 'Saved', current: 'Current', notInUse: 'Not in use yet',
     address: url => `API address: ${url}`, privateAddress: 'API address (baseURL)',
     free: 'Ready to use, with no sign-in or API key. PDF and images only, up to 10 MB and 20 pages per file.',
     connection: 'Connection', connectionLabel: 'How to connect to SoMark',

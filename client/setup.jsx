@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 import { Button, Input, Modal, SegmentedControl, StateDot, Tag } from '@deepseek-ai/dsh-client-ui-primitives'
-import { SERVICES, SERVICE_PRESETS, serviceBaseURL, tierOf } from '../src/services.ts'
+import { SERVICES, SERVICE_PRESETS, serviceBaseURL, tierOf, workbenchURL } from '../src/services.ts'
 import { FeatureSettings } from './features.jsx'
 import { Icon } from './icons.jsx'
 import { labels } from './labels.js'
@@ -10,9 +10,6 @@ const packageName = 'dsh-tool-somark'
 const entryId = 'tool-somark'
 /** How long the page waits for the plugin to answer a sign-in request before saying it did not. */
 const ANSWER_TIMEOUT_MS = 20_000
-
-/** Where each site's users manage their API keys. */
-const KEY_PAGES = { 'somark-cn': 'https://somark.cn/workbench/apikey', 'somark-global': 'https://somark.ai/workbench/apikey' }
 
 function validAddress(service, baseURL) {
   try {
@@ -90,9 +87,11 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const current = snapshot.value ?? {}
   const activation = onDismiss !== undefined
 
+  // Without a choice the plugin uses the China site, so the page shows that one; the first-run dialog asks.
+  const defaultService = activation || snapshot.value === undefined ? '' : 'somark-cn'
   const currentService = current.service || (current.baseURL
     ? Object.keys(SERVICE_PRESETS).find(service => SERVICE_PRESETS[service] === current.baseURL) ?? 'private'
-    : '')
+    : defaultService)
   const currentAddress = validAddress(currentService, current.baseURL)
   const settled = choice?.storedAt !== undefined && (choice.storedAt !== snapshot.revision || choice.service === currentService)
   const applying = settled ? undefined : choice?.service
@@ -455,7 +454,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
           {official && (
             <div className="somark-head">
               <span className="somark-hint">{keyConfigured ? '' : copy.keyEnvironment}</span>
-              <ExternalLink href={KEY_PAGES[service]}>{copy.getKey}</ExternalLink>
+              <ExternalLink href={`${workbenchURL(address)}/apikey`}>{copy.getKey}</ExternalLink>
             </div>
           )}
         </div>
@@ -485,9 +484,11 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
               <Icon name={id} size={20} />
               <span className="somark-name">
                 {copy[id]}
-                {id === inEffect && id !== service && <Tag tone="neutral">{copy.current}</Tag>}
+                {/* The service documents go to is always marked, also while another card is open and not saved yet. */}
+                {id === inEffect && <Tag tone="success">{copy.current}</Tag>}
+                {id === service && inEffect && id !== inEffect && <Tag tone="neutral">{copy.notInUse}</Tag>}
               </span>
-              {service === id ? <Icon name="check" size={16} /> : <span />}
+              {id === (inEffect || service) ? <Icon name="check" size={16} /> : <span />}
               <span className="somark-hint">{copy.about[id]}</span>
             </label>
           ))}
