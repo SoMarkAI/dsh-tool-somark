@@ -1,6 +1,6 @@
 {
   "name": "dsh-tool-somark",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Parse PDF, images, Word and PPT into Markdown or JSON, with cross-page merging, image understanding, page rotation and word tracing. Works with the SoMark API, the OXR Free API or a private deployment.",
   "icon": "./icon.png",
   "type": "module",

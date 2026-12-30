@@ -58,7 +58,7 @@ function StateRow({ icon, name, hint, children }) {
 }
 
 /** The field through which the page asks the plugin for each sign-in action. */
-const REQUEST_FIELDS = { signIn: 'loginAttempt', cancel: 'cancelAttempt', signOut: 'logoutAttempt' }
+const REQUEST_FIELDS = { signIn: 'loginAttempt', signOut: 'logoutAttempt' }
 
 function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const copy = document.documentElement.lang.toLowerCase().startsWith('zh') ? labels.zh : labels.en
@@ -77,13 +77,9 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const [request, setRequest] = useState()
   // The first-run dialog stays open while a sign-in started in it is under way.
   const [engaged, setEngaged] = useState(false)
-  // The service the user picked while the current one is configured, waiting for confirmation.
-  const [switching, setSwitching] = useState()
-  // The public service being put in use: DSH takes a moment to store it, and the page shows it meanwhile.
+  // The service being put in use: DSH takes a moment to store it, and the page shows it meanwhile.
   const [applying, setApplying] = useState()
   const applyCount = useRef(0)
-  // The private address last in use, offered again when the user comes back from another service.
-  const lastPrivateURL = useRef('')
   const serviceId = useId()
   const urlId = useId()
   const keyId = useId()
@@ -97,7 +93,11 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const currentAddress = validAddress(currentService, current.baseURL)
   const inEffect = applying ?? currentService
   const service = draft?.service ?? inEffect
-  const privateURL = draft?.privateURL ?? (currentService === 'private' ? current.baseURL : lastPrivateURL.current) ?? ''
+  // The address of a private deployment stays in the config while a public service, whose address is
+  // fixed, is in use: going back to it then needs no typing.
+  const isPreset = Object.values(SERVICE_PRESETS).includes(current.baseURL)
+  const storedURL = current.baseURL && (currentService === 'private' || !isPreset) ? current.baseURL : ''
+  const privateURL = draft?.privateURL ?? storedURL
   const baseURL = service === 'private' ? privateURL : SERVICE_PRESETS[service] ?? ''
   const address = validAddress(service, baseURL)
   const free = address === SERVICE_PRESETS['oxr-free']
@@ -111,7 +111,6 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const tier = service === 'private' ? (address ? tierOf(address) : 'private') : free ? 'oxr' : 'official'
   const saving = status === 'saving'
   const editable = snapshot.status === 'ready' && snapshot.writable && !saving
-  const canEdit = editable && applying === undefined
 
   // Of a sign-in and an API key of this site, the one configured later is used, as the plugin decides.
   const signIn = official ? signInOf(current, site) : undefined
@@ -122,23 +121,18 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   const reported = signIn?.updated ?? 0
   const waitingForPlugin = request !== undefined && !request.timedOut
 
-  // A save is for a key or an address the user typed. Signing in saves its site by itself, and so does
-  // choosing a public service on the plugin page; the first-run dialog has a button to start the free one.
+  // Save stores a key or an address the user typed, and Cancel drops it; they show for nothing else.
+  // Signing in and choosing a service take effect by themselves. In the first-run dialog, which has to
+  // be closed by something, the free service has a button to start it.
   const keyShown = service === 'private' || (official && shownMethod === 'key')
   const nextKey = keyShown && !free ? keyDraft.trim() : ''
   const typedURL = privateURL.trim()
-  const savedURL = inEffect === 'private' ? currentAddress ?? current.baseURL?.trim() ?? '' : ''
+  const savedURL = inEffect === 'private' ? validAddress('private', storedURL) ?? storedURL.trim() : ''
   const urlChanged = service === 'private' && (address ?? typedURL) !== savedURL
   const entered = nextKey !== '' || (urlChanged && typedURL !== '')
   const startsFree = activation && service === 'oxr-free'
-  const canSave = canEdit && (entered || startsFree) && (service !== 'private' || typedURL !== '')
+  const canSave = editable && applying === undefined && (entered || startsFree) && (service !== 'private' || typedURL !== '')
   const canCancel = entered || urlChanged || (keyShown && replacingKey)
-
-  // What a switch of service has to end: the current service's sign-in and the saved key.
-  const currentSite = currentService === 'somark-global' ? 'global' : 'cn'
-  const currentSignIn = currentService === 'somark-cn' || currentService === 'somark-global' ? signInOf(current, currentSite) : undefined
-  const currentLogin = currentSignIn?.state === 'signed-in' || currentSignIn?.state === 'pending'
-    || (currentSignIn?.state === 'failed' && currentSignIn.signedInAt > 0)
 
   // Any new report of the plugin answers the request the page sent.
   useEffect(() => {
@@ -157,9 +151,6 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       onSaved?.()
     }
   }, [engaged, signIn?.state])
-  useEffect(() => {
-    if (currentService === 'private' && current.baseURL) lastPrivateURL.current = current.baseURL
-  }, [currentService, current.baseURL])
 
   if (activation && (current.service || current.baseURL) && !engaged) return null
 
@@ -178,14 +169,6 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     }
   }
 
-  function change(service, privateURL) {
-    setDraft(startDraft({ service, privateURL }))
-    setKeyDraft('')
-    setReplacingKey(false)
-    setMethod(undefined)
-    setStatus('')
-  }
-
   /**
    * The revision a write expects: the draft's, so that an edit made elsewhere meanwhile is not
    * overwritten; the latest one when only the plugin's sign-in reports changed the config since.
@@ -197,30 +180,52 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     return untouched ? latest.revision : draft.revision
   }
 
-  function selectService(next) {
-    if (next !== currentService && (currentLogin || storedKey)) {
-      setSwitching(next)
-      return
-    }
-    change(next, privateURL)
-    // The first-run dialog closes once a service is saved, so there a choice waits for its button.
-    if (activation || next === 'private') return
-    setDraft(undefined)
-    if (next !== inEffect) void applyService(next)
+  /** Drop what was typed. The first-run dialog has no service in use to go back to, so it keeps the choice. */
+  function cancel() {
+    if (activation) setDraft(previous => previous && { ...previous, privateURL: '' })
+    else setDraft(undefined)
+    setKeyDraft('')
+    setReplacingKey(false)
+    setStatus('')
+  }
+
+  /** The writes that put a service in use; a private address in the config is kept, see `storedURL`. */
+  function serviceOps(next, url) {
+    const ops = [{ op: 'set', path: ['service'], value: next }]
+    if (next === 'private') ops.push({ op: 'set', path: ['baseURL'], value: url })
+    else if (!storedURL) ops.push({ op: 'set', path: ['baseURL'], value: SERVICE_PRESETS[next] })
+    return ops
+  }
+
+  /** A key saved before its address was recorded belongs to the service in use: record it before that changes. */
+  function keyAddressOps() {
+    return keyAddress && !current.apiKeyBaseURL ? [{ op: 'set', path: ['apiKeyBaseURL'], value: keyAddress }] : []
   }
 
   /**
-   * Put a public service in use as soon as it is chosen: its address is fixed, so there is nothing to
-   * fill in. The user can choose again before DSH has stored it; the last choice counts.
+   * The sign-in and the key of the other services stay: each is used with its own service only, so
+   * there is nothing to end or to confirm.
+   */
+  function selectService(next) {
+    resetDraft()
+    setMethod(undefined)
+    setRequest(undefined)
+    setStatus('')
+    // The first-run dialog closes once a service is saved, so there a choice waits for its button; a
+    // private deployment waits for its address.
+    if (activation || (next === 'private' && !storedURL)) setDraft(startDraft({ service: next, privateURL }))
+    else if (next !== inEffect) void applyService(next)
+  }
+
+  /**
+   * Put a service in use as soon as it is chosen: its address is known, so there is nothing to fill in.
+   * The user can choose again before DSH has stored it; the last choice counts.
    */
   async function applyService(next) {
     applyCount.current += 1
     const count = applyCount.current
     setApplying(next)
-    const ops = [
-      { op: 'set', path: ['service'], value: next },
-      { op: 'set', path: ['baseURL'], value: SERVICE_PRESETS[next] },
-    ]
+    const ops = [...serviceOps(next, storedURL), ...keyAddressOps()]
     let accepted = false
     try {
       // DSH refuses a write that crosses one of the plugin's own sign-in reports, and then reads the
@@ -239,51 +244,21 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     setDraft(previous => previous && { ...previous, revision, base: { service: value?.service, baseURL: value?.baseURL } })
   }
 
-  async function confirmSwitch() {
-    const next = switching
-    setSwitching(undefined)
-    if (!canEdit || next === undefined) return
-    const nextSite = next === 'somark-global' ? 'global' : next === 'somark-cn' ? 'cn' : ''
-    const ops = [
-      { op: 'unset', path: ['apiKey'] },
-      { op: 'unset', path: ['apiKeyBaseURL'] },
-      { op: 'unset', path: ['apiKeySavedAt'] },
-      { op: 'set', path: ['loginSite'], value: nextSite },
-      { op: 'set', path: ['switchAttempt'], value: String(Date.now()) },
-    ]
-    // A private deployment is saved once its address is entered.
-    if (next !== 'private') {
-      ops.push({ op: 'set', path: ['service'], value: next }, { op: 'set', path: ['baseURL'], value: SERVICE_PRESETS[next] })
-    }
-    setStatus('')
-    setMethod(undefined)
-    setRequest(nextSite ? { kind: 'signIn', seen: signInOf(current, nextSite)?.updated ?? 0 } : undefined)
-    try {
-      const success = await form.mutate(ops, snapshot.revision)
-      if (!success) throw new Error('Configuration write rejected')
-      resetDraft()
-      if (next === 'private') change(next, privateURL)
-    } catch {
-      setRequest(undefined)
-      setStatus('failed')
-    }
-  }
-
   // The page cannot call the plugin: it asks by writing a fresh value into the action's field.
   async function ask(kind) {
-    if (!canEdit || !official) return
+    if (!editable || !official) return
     const ops = [
       { op: 'set', path: ['loginSite'], value: site },
       { op: 'set', path: [REQUEST_FIELDS[kind]], value: String(Date.now()) },
     ]
     // Signing in also saves the selected site: its sign-in is used only while that site is the service.
-    if (kind === 'signIn') {
-      ops.unshift({ op: 'set', path: ['service'], value: service }, { op: 'set', path: ['baseURL'], value: address })
-    }
+    if (kind === 'signIn') ops.unshift(...serviceOps(service, address))
     setStatus('')
     setRequest({ kind, seen: reported })
     try {
-      const success = await form.mutate(ops, kind === 'signIn' ? expectedRevision() : undefined)
+      // Asked right after choosing the site, this write follows the one that puts the site in use.
+      const revision = kind === 'signIn' && applying === undefined ? expectedRevision() : undefined
+      const success = await form.mutate(ops, revision)
       if (!success) throw new Error('Configuration write rejected')
       if (kind === 'signIn') {
         resetDraft()
@@ -305,17 +280,14 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     }
     setStatus('saving')
     try {
-      const ops = [
-        { op: 'set', path: ['service'], value: service },
-        { op: 'set', path: ['baseURL'], value: address },
-      ]
+      const ops = serviceOps(service, address)
       if (nextKey) {
         ops.push({ op: 'set', path: ['apiKey'], value: nextKey })
         ops.push({ op: 'set', path: ['apiKeyBaseURL'], value: address })
         // Of a key and a sign-in, the one configured later is used.
         ops.push({ op: 'set', path: ['apiKeySavedAt'], value: Math.floor(Date.now() / 1000) })
-      } else if (keyAddress && !current.apiKeyBaseURL) {
-        ops.push({ op: 'set', path: ['apiKeyBaseURL'], value: keyAddress })
+      } else {
+        ops.push(...keyAddressOps())
       }
       const success = await form.mutate(ops, expectedRevision())
       if (!success) throw new Error('Configuration write rejected')
@@ -353,9 +325,6 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
       <>
         <StateRow icon={<StateDot state="ongoing" />} name={copy.waiting} hint={signIn.url && copy.openPageHint}>
           {signIn.url && <ExternalLink href={signIn.url}>{copy.openPage}</ExternalLink>}
-          <Button {...small} icon={<Icon name="close" size={14} />} onClick={() => ask('cancel')} disabled={!canEdit || waitingForPlugin}>
-            {copy.cancelSignIn}
-          </Button>
         </StateRow>
         {signIn.code && (
           <div className="somark-row">
@@ -372,10 +341,10 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
         name={<>{copy.signedIn}{loginInUse && inUseTag}</>}
         hint={signIn.project && copy.project(signIn.project)}
       >
-        <Button {...small} icon={<Icon name="swap" size={14} />} onClick={() => ask('signIn')} disabled={!canEdit || waitingForPlugin}>
+        <Button {...small} icon={<Icon name="swap" size={14} />} onClick={() => ask('signIn')} disabled={!editable || waitingForPlugin}>
           {copy.switchProject}
         </Button>
-        <Button {...small} icon={<Icon name="signOut" size={14} />} onClick={() => ask('signOut')} disabled={!canEdit || waitingForPlugin}>
+        <Button {...small} icon={<Icon name="signOut" size={14} />} onClick={() => ask('signOut')} disabled={!editable || waitingForPlugin}>
           {copy.signOut}
         </Button>
       </StateRow>
@@ -383,7 +352,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
   } else {
     loginState = (
       <StateRow icon={accountIcon} name={copy.signedOut} hint={copy.loginIntro}>
-        <Button type="button" variant="primary" size="sm" icon={<Icon name="open" size={14} />} onClick={() => ask('signIn')} disabled={!canEdit || waitingForPlugin}>
+        <Button type="button" variant="primary" size="sm" icon={<Icon name="open" size={14} />} onClick={() => ask('signIn')} disabled={!editable || waitingForPlugin}>
           {copy.signIn}
         </Button>
       </StateRow>
@@ -403,7 +372,7 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
     <>
       {keyConfigured && !replacingKey ? (
         <StateRow icon={keyIcon} name={<>{copy.keyConfigured}{official && inUse === 'key' && inUseTag}</>} hint={copy.keyStored}>
-          <Button {...small} icon={<Icon name="edit" size={14} />} onClick={() => setReplacingKey(true)} disabled={!canEdit}>
+          <Button {...small} icon={<Icon name="edit" size={14} />} onClick={() => setReplacingKey(true)} disabled={!editable}>
             {copy.replaceKey}
           </Button>
         </StateRow>
@@ -477,7 +446,10 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
               value={baseURL}
               disabled={!editable}
               placeholder="http://localhost:8080/api/v1"
-              onChange={event => change(service, event.target.value)}
+              onChange={(event) => {
+                setDraft(startDraft({ service, privateURL: event.target.value }))
+                setStatus('')
+              }}
               spellCheck={false}
             />
           </div>
@@ -513,39 +485,15 @@ function ServiceSettings({ form, settings, onDismiss, onSaved }) {
 
       {(snapshot.status === 'unavailable' || snapshot.status === 'ready' && !snapshot.writable) && <Notice>{copy.unavailable}</Notice>}
       {(status === 'failed' || status === 'invalidURL') && <Notice tone="error">{copy[status]}</Notice>}
-      {(activation || canCancel || saving) && (
+      {(canCancel || startsFree || saving) && (
         <div className="somark-actions somark-actions-end">
-          <Button type="button" variant="ghost" onClick={activation ? onDismiss : () => {
-            resetDraft()
-            setStatus('')
-          }} disabled={saving}>{activation ? copy.later : copy.cancel}</Button>
+          {!startsFree && <Button type="button" variant="ghost" onClick={cancel} disabled={saving}>{copy.cancel}</Button>}
           {(entered || startsFree || saving) && (
             <Button type="submit" variant="primary" disabled={!canSave}>
               {saving ? copy.saving : startsFree ? copy.start : copy.save}
             </Button>
           )}
         </div>
-      )}
-      {switching !== undefined && (
-        <Modal open title={copy.switchTitle(copy[switching])} closeLabel={copy.close} onClose={() => setSwitching(undefined)}>
-          <div className="somark-confirm">
-            <span>{copy.switchIntro(copy[currentService])}</span>
-            {(currentLogin || storedKey) && (
-              <ul>
-                {currentLogin && <li>{copy.switchSignOut}</li>}
-                {storedKey && <li>{copy.switchKey}</li>}
-              </ul>
-            )}
-            {(switching === 'somark-cn' || switching === 'somark-global') && <span>{copy.switchThenLogin}</span>}
-            <span className="somark-hint">{copy.switchEnv}</span>
-            <div className="somark-actions somark-actions-end">
-              <Button type="button" variant="ghost" onClick={() => setSwitching(undefined)}>{copy.cancel}</Button>
-              <Button type="button" variant="primary" onClick={confirmSwitch}>
-                {switching === 'somark-cn' || switching === 'somark-global' ? copy.switchConfirmLogin : copy.switchConfirm}
-              </Button>
-            </div>
-          </div>
-        </Modal>
       )}
       <span role="status" className="somark-only-spoken">{status === 'saved' ? copy.saved : ''}</span>
     </form>

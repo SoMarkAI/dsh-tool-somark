@@ -200,12 +200,9 @@ export interface Config {
   loginAttempt?: string
   /** Changes when the plugin page asks to sign out of `loginSite`. */
   logoutAttempt?: string
-  /** Changes when the plugin page withdraws the sign-in of `loginSite` still waiting for the browser. */
+  /** Written by the plugin page up to 0.1.10, and no longer read; kept so that a config with it still fits. */
   cancelAttempt?: string
-  /**
-   * Changes when the plugin page switches the parsing service: every site is signed out, then
-   * `loginSite` (when not empty) is signed in.
-   */
+  /** As `cancelAttempt`. */
   switchAttempt?: string
   /** What the plugin page shows for each site's sign-in. Written by the plugin, never by hand. */
   signInStatus?: Partial<Record<ProjectSite, SignInStatus>>
@@ -788,7 +785,7 @@ function authorizationSeam(ctx: Context): AuthorizationSeam | undefined {
 }
 
 /**
- * Offer the sign-in to DSH's sign-in list through `ctx.authorization`, and start, withdraw or end it
+ * Offer the sign-in to DSH's sign-in list through `ctx.authorization`, and start or end it
  * when the plugin page asks. The page asks through volatile config fields, as it cannot call the
  * plugin; its sign-in still runs as an attempt of the registered flow, so DSH allows one attempt per
  * site at a time. The page cannot show a notice, so the browser opens on the approval page, and the
@@ -855,25 +852,12 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
     started.set(site, attempt)
     await attempt
   }
-  const cancel = async (site: ProjectSite): Promise<void> => {
-    monitor.next(site)
-    await withdraw(site)
-    await monitor.sync(site, { force: true })
-  }
-  const signOut = async (site: ProjectSite, show = true): Promise<void> => {
+  const signOut = async (site: ProjectSite): Promise<void> => {
     monitor.next(site)
     await withdraw(site)
     const store = grantStore(ctx)
     if (store !== undefined) await signOutProject(store, site)
-    if (show) await monitor.report(site, { state: 'signed-out' })
-  }
-  // A switch of service: sign out everywhere first, so that only the chosen service holds a sign-in.
-  let switches = 0
-  const switchService = async (target: ProjectSite | undefined): Promise<void> => {
-    const current = ++switches
-    // The target's state is reported by its new sign-in.
-    for (const site of PROJECT_SITES) await signOut(site, site !== target)
-    if (target !== undefined && current === switches) await signIn(target).catch(signInFailed(target))
+    await monitor.report(site, { state: 'signed-out' })
   }
   ctx.effect(() => () => {
     monitor.close()
@@ -889,9 +873,7 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
     if (!monitor.showed(error)) void monitor.report(site, { state: 'failed', reason: failureOf(error) })
   }
   let lastLogin = config.loginAttempt.get() ?? ''
-  let lastCancel = config.cancelAttempt.get() ?? ''
   let lastLogout = config.logoutAttempt.get() ?? ''
-  let lastSwitch = config.switchAttempt.get() ?? ''
   // Declared by the profile loader, which is not a dependency of this plugin.
   const onVolatile = ctx.on as (name: 'loader/volatile-update', listener: () => void) => void
   onVolatile('loader/volatile-update', () => {
@@ -901,20 +883,10 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
       lastLogin = login
       void signIn(site).catch(signInFailed(site))
     }
-    const cancelled = config.cancelAttempt.get() ?? ''
-    if (cancelled && cancelled !== lastCancel) {
-      lastCancel = cancelled
-      void cancel(site).catch(warn)
-    }
     const logout = config.logoutAttempt.get() ?? ''
     if (logout && logout !== lastLogout) {
       lastLogout = logout
       void signOut(site).catch(warn)
-    }
-    const switched = config.switchAttempt.get() ?? ''
-    if (switched && switched !== lastSwitch) {
-      lastSwitch = switched
-      void switchService(projectSiteOf(config.loginSite.get())).catch(warn)
     }
   })
 

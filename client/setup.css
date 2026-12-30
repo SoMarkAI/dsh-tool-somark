@@ -62,6 +62,3 @@
 .somark-feature[data-off-limits] > :not(button) { opacity: 0.5; }
 
 .somark-only-spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.somark-confirm { display: grid; gap: 8px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
-.somark-confirm ul { display: grid; gap: 4px; margin: 0; padding-inline-start: 18px; }
-.somark-confirm .somark-actions { margin-top: 8px; }
