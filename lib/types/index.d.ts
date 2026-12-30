@@ -56,7 +56,10 @@ export interface Config {
     logoutAttempt?: string;
     /** Written by the plugin page up to 0.1.10, and no longer read; kept so that a config with it still fits. */
     cancelAttempt?: string;
-    /** As `cancelAttempt`. */
+    /**
+     * Changes when the plugin page switches the parsing service: every site is signed out, then
+     * `loginSite` (when not empty) is signed in.
+     */
     switchAttempt?: string;
     /** What the plugin page shows for each site's sign-in. Written by the plugin, never by hand. */
     signInStatus?: Partial<Record<ProjectSite, SignInStatus>>;

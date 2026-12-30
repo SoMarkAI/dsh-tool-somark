@@ -1259,7 +1259,7 @@ describe('sign-in status under DSH’s reload transaction', () => {
 })
 
 describe('switching the parsing service', () => {
-  it('keeps the sign-in and the key of a service, and sends them to it only', async () => {
+  it('sends the sign-in and the key of a service to it only', async () => {
     vi.stubEnv('SOMARK_API_KEY', '')
     const sent: { url: string; bearer: string | undefined; key: unknown }[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
@@ -1300,18 +1300,43 @@ describe('switching the parsing service', () => {
     await fiber.dispose()
   })
 
-  it('does not sign out on the switch request of an earlier version', async () => {
-    const fetchMock = vi.fn()
-    vi.stubGlobal('fetch', fetchMock)
-    const { ctx, fiber, grants } = await mount({ service: 'somark-cn', switchAttempt: '1', cancelAttempt: '1' }, async (inner) => {
+  it('signs out of every site before signing in to the chosen one', async () => {
+    const calls: string[] = []
+    const service = signInService(() => authResponse({ code: 0, data: { status: 'pending' } }))
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+      calls.push(input)
+      if (input.endsWith('/integration_auth/revoke')) return authResponse({ code: 0, data: {} })
+      return service(input)
+    }))
+    const { ctx, fiber } = await mount({ service: 'somark-cn' }, async (inner) => {
       await inner.plugin(MemorySettings)
       await inner.plugin(MemoryAuthorization)
+      ;(inner.get('credentials') as MemoryGrants).records.set(String(sessionKey('cn')), sessionGrant())
     })
-    grants.records.set(String(sessionKey('cn')), sessionGrant())
-    pageWrites(ctx, fiber, { loginSite: '', switchAttempt: '2' })
+    const settings = ctx.get('settings') as MemorySettings
+    const grants = ctx.get('credentials') as MemoryGrants
+    pageWrites(ctx, fiber, { loginSite: 'global', switchAttempt: '1' })
+    await vi.waitFor(() => expect(settings.statuses('global').at(-1)?.state).toBe('pending'))
+    expect(grants.records.has(String(sessionKey('cn')))).toBe(false)
+    expect(settings.statuses('cn').at(-1)?.state).toBe('signed-out')
+    expect(calls.findIndex(url => url.endsWith('/revoke'))).toBeLessThan(calls.findIndex(url => url.endsWith('/requests')))
+    ;(ctx.get('authorization') as MemoryAuthorization).cancel(sessionKey('global'))
+    await fiber.dispose()
+  })
+
+  it('only signs out when the chosen service has no account sign-in', async () => {
+    const fetchMock = vi.fn(async () => authResponse({ code: 0, data: {} }))
+    vi.stubGlobal('fetch', fetchMock)
+    const { ctx, fiber } = await mount({ service: 'somark-cn' }, async (inner) => {
+      await inner.plugin(MemorySettings)
+      await inner.plugin(MemoryAuthorization)
+      ;(inner.get('credentials') as MemoryGrants).records.set(String(sessionKey('cn')), sessionGrant())
+    })
+    const grants = ctx.get('credentials') as MemoryGrants
+    pageWrites(ctx, fiber, { loginSite: '', switchAttempt: '1' })
+    await vi.waitFor(() => expect(grants.records.size).toBe(0))
     await new Promise(resolve => setTimeout(resolve, 50))
-    expect(grants.records.has(String(sessionKey('cn')))).toBe(true)
-    expect(fetchMock).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
     await fiber.dispose()
   })
 })

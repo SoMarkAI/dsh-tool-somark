@@ -202,7 +202,10 @@ export interface Config {
   logoutAttempt?: string
   /** Written by the plugin page up to 0.1.10, and no longer read; kept so that a config with it still fits. */
   cancelAttempt?: string
-  /** As `cancelAttempt`. */
+  /**
+   * Changes when the plugin page switches the parsing service: every site is signed out, then
+   * `loginSite` (when not empty) is signed in.
+   */
   switchAttempt?: string
   /** What the plugin page shows for each site's sign-in. Written by the plugin, never by hand. */
   signInStatus?: Partial<Record<ProjectSite, SignInStatus>>
@@ -852,12 +855,20 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
     started.set(site, attempt)
     await attempt
   }
-  const signOut = async (site: ProjectSite): Promise<void> => {
+  const signOut = async (site: ProjectSite, show = true): Promise<void> => {
     monitor.next(site)
     await withdraw(site)
     const store = grantStore(ctx)
     if (store !== undefined) await signOutProject(store, site)
-    await monitor.report(site, { state: 'signed-out' })
+    if (show) await monitor.report(site, { state: 'signed-out' })
+  }
+  // A switch of service: sign out everywhere first, so that only the chosen service holds a sign-in.
+  let switches = 0
+  const switchService = async (target: ProjectSite | undefined): Promise<void> => {
+    const current = ++switches
+    // The target's state is reported by its new sign-in.
+    for (const site of PROJECT_SITES) await signOut(site, site !== target)
+    if (target !== undefined && current === switches) await signIn(target).catch(signInFailed(target))
   }
   ctx.effect(() => () => {
     monitor.close()
@@ -874,6 +885,7 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
   }
   let lastLogin = config.loginAttempt.get() ?? ''
   let lastLogout = config.logoutAttempt.get() ?? ''
+  let lastSwitch = config.switchAttempt.get() ?? ''
   // Declared by the profile loader, which is not a dependency of this plugin.
   const onVolatile = ctx.on as (name: 'loader/volatile-update', listener: () => void) => void
   onVolatile('loader/volatile-update', () => {
@@ -887,6 +899,11 @@ function watchProjectLogin(ctx: Context, config: ResolvedConfig, monitor: SignIn
     if (logout && logout !== lastLogout) {
       lastLogout = logout
       void signOut(site).catch(warn)
+    }
+    const switched = config.switchAttempt.get() ?? ''
+    if (switched && switched !== lastSwitch) {
+      lastSwitch = switched
+      void switchService(projectSiteOf(config.loginSite.get())).catch(warn)
     }
   })
 

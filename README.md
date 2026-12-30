@@ -15,7 +15,7 @@ With the DSH CLI, install into the profile you use:
 dsh plugin --profile web add github:SoMarkAI/dsh-tool-somark
 
 # From a prebuilt tarball
-dsh plugin --profile web add ./dsh-tool-somark-0.1.11.tgz
+dsh plugin --profile web add ./dsh-tool-somark-0.1.12.tgz
 ```
 
 The package ships compiled JavaScript and needs no installation script approval. Then boot the profile to register `somark_parse`. The package also exports the API client for programmatic use.
@@ -27,7 +27,7 @@ The package ships compiled JavaScript and needs no installation script approval.
 
 ## Config
 
-Choose a service when you first enable the plugin in Desktop. For the SoMark API, sign in or enter an API key; a private deployment may need its own key. The plugin detail page shows whether a key is configured and lets you replace it. There, choosing a service puts it in use at once; a private deployment is used once you save its address, which is then remembered. Switching services keeps your sign-ins and the saved key, and each is sent to its own service only. A key saved here belongs to the address selected when saving, and replaces the one saved before.
+Choose a service when you first enable the plugin in Desktop. For the SoMark API, sign in or enter an API key; a private deployment may need its own key. The plugin detail page shows whether a key is configured and lets you replace it. There, choosing a service puts it in use at once; a private deployment is used once you save its address, which is then remembered. When you are signed in or have a saved key, the page asks before switching: it then signs you out and removes the saved key. A key saved here belongs to the address selected when saving, and replaces the one saved before.
 
 | Service | `service` | `baseURL` |
 | --- | --- | --- |
